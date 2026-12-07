@@ -29,18 +29,20 @@ def rank_csv(path):
         for line,row in enumerate(reader,2):
             try:
                 market,asin,url=reference(row["url"])
-                bsr=int(row["bsr"]); reviews=int(row["reviews"])
+                bsr=int(row["bsr"]); reviews=int(row["reviews"]) if row["reviews"].strip() else None
                 observed=date.fromisoformat(row["observed"]); price=Decimal(row["price"])
                 age=(date.today()-observed).days
                 niche=row["niche"].strip(); currency=row["currency"].strip().upper()
-                if bsr<1 or reviews<0 or age<0 or not price.is_finite() or price<=0 or not niche or not re.fullmatch("[A-Z]{3}",currency):
+                if bsr<1 or (reviews is not None and reviews<0) or age<0 or not price.is_finite() or price<=0 or not niche or not re.fullmatch("[A-Z]{3}",currency):
                     raise ValueError("invalid evidence")
                 if (market,asin) in seen: continue
                 seen.add((market,asin))
                 # Heuristic only; compare BSR within same marketplace/category.
-                score=round(max(0,100-12*math.log10(bsr)-4*math.log10(reviews+1)-min(age,90)*0.25),1)
+                score=round(max(0,100-12*math.log10(bsr)-min(age,90)*0.25),1)
                 results.append(dict(url=url,asin=asin,market=market,niche=niche,bsr=bsr,reviews=reviews,
-                                    observed=observed.isoformat(),age=age,price=str(price),currency=currency,score=score))
+                                    observed=observed.isoformat(),age=age,price=str(price),currency=currency,score=score,
+                                    title=row.get("title",""),source=row.get("source","CSV") or "CSV",
+                                    avg30=int(row["avg30"]) if (row.get("avg30") or "").strip() else None))
             except (ValueError,InvalidOperation,TypeError) as e:
                 raise ValueError(f"Research row {line}: {e}") from e
     return sorted(results,key=lambda r:(r["age"]>30,-r["score"]))
