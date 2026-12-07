@@ -28,7 +28,7 @@ DETAIL={
 "Maze activity":("Maze Adventures","Original mazes with solution paths."),
 "Guided journal":("Reflection Journal","Guided reflection pages with writing space."),
 "Logbook":("Field Logbook","Structured pages for recording observations."),
-"Coloring book":("Geometric Coloring Book","Original geometric line art inspired by the theme.")
+"Coloring book":("Geometric Coloring Book","Original geometric line art with repeated shapes and patterns.")
 }
 def idea_key(idea):
     return hashlib.sha256((idea["title"].strip().casefold()+"|"+idea["kind"]).encode()).hexdigest()
@@ -47,13 +47,16 @@ def ideas(niche="",count=12,kind="Any",history=(),recycle=False):
         for typ in kinds:
             # Offline word-search books require a genuinely topical word bank.
             if typ=="Word search" and theme not in BANKS:continue
+            if typ in ("Sudoku","Maze activity","Coloring book") and theme!=themes[0]:continue
+            if niche and kind=="Any" and typ in ("Sudoku","Maze activity","Coloring book"):continue
             label,detail=DETAIL[typ]
-            for audience,prefix in [("Adults",""),("Beginners","Easy "),("Puzzle enthusiasts","Everyday "),("Leisure readers","Relaxing "),("Hobbyists","Weekend "),("Adults","Classic ")]:
-                title=f"{prefix}{theme} {label}"
+            for audience,prefix in [("Adults","")]:
+                idea_theme={"Sudoku":"Number puzzles","Maze activity":"Maze puzzles","Coloring book":"Geometric patterns"}.get(typ,theme)
+                title=f"{prefix}{label}" if typ in ("Sudoku","Maze activity","Coloring book") else f"{prefix}{theme} {label}"
                 if len(title)>100:continue
-                item={"title":title,"niche":theme,"kind":typ,"audience":audience,"concept":detail,"source":"Offline idea generator"}
+                item={"title":title,"niche":idea_theme,"kind":typ,"audience":audience,"concept":detail,"source":"Offline idea generator"}
                 # Avoid age/difficulty claims that the engine cannot substantiate.
-                if prefix=="Easy " and typ in ("Sudoku","Maze activity"):continue
+                if prefix=="Gentle " and typ in ("Sudoku","Maze activity"):continue
                 if recycle or idea_key(item) not in history:candidates.append(item)
     rng.shuffle(candidates)
     # Spread first suggestions across distinct themes/types when possible.
@@ -135,7 +138,7 @@ def spec_for_idea(idea,author,seed,ai_config=None,provider=None):
         if typ=="Guided journal":spec["prompts"]=data["prompts"]
         if typ=="Logbook":spec["prompts"]=data["prompts"][:8]
     if typ=="Coloring book":
-        spec["description"]=f"A collection of {count} original geometric coloring designs with blank reverse pages. The designs use repeating shapes and patterns, not realistic illustrations of {theme}."
+        spec["description"]=f"A collection of {count} original geometric coloring designs with blank reverse pages. The designs use repeating shapes and patterns."
     return spec
 
 def full_project(idea,author,output,store,progress=lambda s:None,ai_config=None,provider=None):
