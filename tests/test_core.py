@@ -16,6 +16,17 @@ class Engines(unittest.TestCase):
     def test_word_search(self):
         grid,paths=word_search([w.upper() for w in WORDS[:10]],Random(7))
         for w,path in paths.items():self.assertEqual(occurrences(grid,w),{min(path,path[::-1])})
+    def test_overlapping_word_bank(self):
+        from zerokdp.puzzles import sample_word_bank,word_search_from_bank
+        from zerokdp.project_flow import BANKS
+        bank=BANKS["Gardening"].split()+["seed","flower","rosebud","tomatoes","roots","carrots"]
+        for seed in range(6):
+            picked=sample_word_bank(bank,Random(seed))
+            self.assertEqual(len(picked),10)
+            self.assertTrue(all(a not in b and a not in b[::-1] for a in picked for b in picked if a!=b))
+            grid,paths=word_search_from_bank(bank,Random(seed))
+            self.assertEqual(len(paths),10)
+            for word,path in paths.items():self.assertEqual(occurrences(grid,word),{min(path,path[::-1])})
     def test_sudoku(self):
         grid,answer=sudoku(Random(12))
         self.assertEqual(sudoku_solutions(grid),1)
