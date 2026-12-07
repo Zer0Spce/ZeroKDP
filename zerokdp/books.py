@@ -50,7 +50,7 @@ def text(c,value,x,y,width,size=12,font="ZeroSans",max_lines=12,center=False):
     return y
 
 def make_canvas(path, size, title):
-    c=canvas.Canvas(str(path),pagesize=size,pageCompression=1)
+    c=canvas.Canvas(str(path),pagesize=size,pageCompression=1,initialFontName="ZeroSans")
     c.setTitle(title); c.setCreator("ZeroKDP")
     return c
 
@@ -213,7 +213,9 @@ def generate(raw, output, progress=lambda s:None):
                 path=Path(spec["images"][i])
                 if path.suffix.lower() not in (".png",".jpg",".jpeg"): raise ValueError("Coloring images must be PNG or JPEG.")
                 with Image.open(path) as im:
-                    im=im.convert("L")
+                    rgba=im.convert("RGBA")
+                    background=Image.new("RGBA",rgba.size,(255,255,255,255))
+                    im=Image.alpha_composite(background,rgba).convert("L")
                     scale=min((w-84)/im.width,(h-92)/im.height)
                     if 72/scale<300: raise ValueError(f"Coloring image {path.name} is below 300 DPI at its placed size.")
                     sig=hashlib.sha256(im.resize((128,128)).tobytes()).hexdigest()
@@ -247,7 +249,13 @@ def generate(raw, output, progress=lambda s:None):
         metadata={k:spec[k] for k in ("title","author","niche","kind","trim","count","seed","description","keywords","ai","low_content")}
         metadata.update(pages=pages,format="paperback",ink="black and white",paper="white",bleed="no bleed",language="English",
                         source_reference=spec.get("reference",""),files={p:digest(staging/p) for p in ("interior.pdf","cover.pdf")})
-        metadata["production_fingerprint"]=hashlib.sha256(json.dumps({k:spec[k] for k in ("kind","seed","count","trim")} | {"words":spec.get("words",[]),"prompts":spec.get("prompts",[]),"images":sorted(image_signatures)},sort_keys=True).encode()).hexdigest()
+        fingerprint={k:spec[k] for k in ("kind","count","trim")}
+        if kind in ("Word search","Sudoku","Maze activity"):
+            fingerprint["seed"]=spec["seed"]
+        if kind=="Word search": fingerprint["words"]=spec["words"]
+        if kind in ("Guided journal","Logbook"): fingerprint["prompts"]=spec["prompts"]
+        if kind=="Coloring book": fingerprint["images"]=sorted(image_signatures)
+        metadata["production_fingerprint"]=hashlib.sha256(json.dumps(fingerprint,sort_keys=True).encode()).hexdigest()
         (staging/"listing.json").write_text(json.dumps(metadata,indent=2),encoding="utf-8")
         validate_package(staging)
         destination=output/(re.sub(r"[^a-zA-Z0-9]+","-",spec["title"]).strip("-")[:60]+"-"+uuid.uuid4().hex[:10])
