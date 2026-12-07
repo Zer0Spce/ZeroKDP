@@ -10,7 +10,7 @@ from zerokdp.automation import load_plan, execute_plan, example, build_ai_plan
 from zerokdp.store import Store
 from zerokdp.ai import suggest
 from zerokdp.comfy import load_workflow,generate_images
-from zerokdp.keepa import MARKETS as KEEPA_MARKETS, search as keepa_search
+from zerokdp.keepa import MARKETS as KEEPA_MARKETS, search_many as keepa_search_many
 from zerokdp.model_setup import diagnose,install_model,model_destination
 
 HOME=Path(os.environ.get("ZEROKDP_HOME") or (Path(os.getenv("LOCALAPPDATA",str(Path.home()/".local/share")))/"ZeroKDP"))
@@ -95,7 +95,7 @@ class App(tk.Tk):
         self.button(row,"Open source",lambda:webbrowser.open(self.results[self.selected(self.rt)]["url"]))
         live=ttk.LabelFrame(f,text="Live research via authorized Keepa API (paid plan; 10 tokens per keyword search)");live.pack(fill="x",pady=4)
         self.keepa_market=tk.StringVar(value="amazon.com"); self.keepa_niche=tk.StringVar(); self.keepa_key=tk.StringVar()
-        ttk.Combobox(live,textvariable=self.keepa_market,values=tuple(KEEPA_MARKETS),state="readonly",width=16).pack(side="left",padx=4)
+        ttk.Combobox(live,textvariable=self.keepa_market,values=("All supported",*KEEPA_MARKETS),state="readonly",width=16).pack(side="left",padx=4)
         ttk.Label(live,text="Niche").pack(side="left");ttk.Entry(live,textvariable=self.keepa_niche,width=25).pack(side="left",fill="x",expand=True,padx=3)
         ttk.Label(live,text="API key").pack(side="left");ttk.Entry(live,textvariable=self.keepa_key,show="*",width=17).pack(side="left",padx=3)
         self.button(live,"Search",self.live_research)
@@ -114,12 +114,15 @@ class App(tk.Tk):
         for i,r in enumerate(rows):
             self.rt.insert("","end",iid=str(i),values=[r.get(k,"") if r.get(k) is not None else "" for k in ("niche","market","asin","bsr","avg30","reviews","observed","price","currency","score","title")])
     def live_research(self):
-        args=(self.keepa_key.get(),self.keepa_market.get(),self.keepa_niche.get())
-        if not args[0].strip() or not args[2].strip():raise ValueError("Enter Keepa key and niche.")
-        if not messagebox.askyesno("Metered request","Send this keyword search to Keepa using your API subscription? This consumes tokens."):return
+        key=self.keepa_key.get();market=self.keepa_market.get();niche=self.keepa_niche.get()
+        if not key.strip() or not 2<=len(niche.strip())<=150:raise ValueError("Enter Keepa key and niche (2–150 characters).")
+        markets=list(KEEPA_MARKETS) if market=="All supported" else [market]
+        if not messagebox.askyesno("Metered research",f"Search {len(markets)} marketplace(s), consuming approximately {10*len(markets)} Keepa base tokens (refresh charges may apply)?"):return
         def done(result):
-            rows,tokens=result;self.display_research(rows);self.status.set(f"{len(rows)} fresh paperback references; tokens remaining: {tokens}")
-        self.background(lambda:keepa_search(*args),done)
+            rows,tokens,error=result;self.display_research(rows)
+            self.status.set(f"{len(rows)} paperback references; tokens remaining: {tokens}")
+            if error:messagebox.showwarning("Partial research",error)
+        self.background(lambda:keepa_search_many(key,markets,niche,progress=lambda s:self.events.put(("progress",None,s))),done)
     def export_research(self):
         if not self.results:raise ValueError("Run or import research first.")
         p=filedialog.asksaveasfilename(defaultextension=".csv",filetypes=[("CSV","*.csv")])
