@@ -145,4 +145,27 @@ class LocalArtwork(unittest.TestCase):
         finally:
             server.shutdown();server.server_close();thread.join(5)
 
+class RoyaltyLedger(unittest.TestCase):
+    def test_month_replace_and_filter(self):
+        from zerokdp.ledger import merge_months,filter_months,export_summary
+        from zerokdp.analytics import totals
+        import csv
+        def row(month,royalties,title="A",currency="USD"):
+            return dict(date=month+"-01",title=title,marketplace="US",currency=currency,units=1,royalties=royalties,expenses="1")
+        old=merge_months([], [row("2026-10","5"),row("2026-11","7")])
+        new=merge_months(old,[row("2026-11","9"),row("2026-11","3",currency="GBP")])
+        self.assertEqual(len(new),3)
+        self.assertEqual(len(merge_months(new,[row("2026-11","9"),row("2026-11","3",currency="GBP")])),3)
+        self.assertIn(("USD","USD",2,"14","2","12"),totals(new))
+        self.assertEqual(len(filter_months(new,"2026-11","2026-11")),2)
+        with self.assertRaises(ValueError):filter_months(new,"2026-13","")
+        with self.assertRaises(ValueError):filter_months(new,"2026-11","2026-10")
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"summary.csv"
+            export_summary(p,[row("2026-11","9",title="=1+1")],"title")
+            with p.open(encoding="utf-8-sig",newline="") as f:
+                lines=list(csv.reader(f))
+            self.assertEqual(lines[1][1],"'=1+1")
+            self.assertEqual(lines[1][-1],"8")
+
 if __name__=="__main__":unittest.main()
