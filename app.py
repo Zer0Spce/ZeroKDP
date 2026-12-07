@@ -3,13 +3,14 @@ import csv, json, os, queue, secrets, sys, tempfile, threading, webbrowser, uuid
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, simpledialog
-from zerokdp.books import KINDS, FORMATS, generate, validate_package
+from zerokdp.books import KINDS, FORMATS, COVER_STYLES, generate, validate_package
 from zerokdp.research import reference, rank_csv, royalty
 from zerokdp.analytics import FIELDS, read_report, read_kdp_paperback, totals
 from zerokdp.automation import load_plan, execute_plan, example
 from zerokdp.store import Store
 from zerokdp.ai import suggest
 from zerokdp.comfy import load_workflow,generate_images
+from zerokdp.keepa import MARKETS as KEEPA_MARKETS, search as keepa_search
 
 HOME=Path(os.environ.get("ZEROKDP_HOME") or (Path(os.getenv("LOCALAPPDATA",str(Path.home()/".local/share")))/"ZeroKDP"))
 WORDS="forest river mountain ocean valley waterfall canyon meadow woodland shore island sunset sunrise glacier desert prairie lake stream nature trail summit ridge moss fern cedar maple oak pine willow birch spruce stone pebble cloud thunder rain snow frost breeze mist"
@@ -20,7 +21,7 @@ class App(tk.Tk):
         self.title("ZeroKDP | Publishing Studio — preview")
         self.geometry("1120x820"); self.minsize(860,700)
         self.store=Store(HOME/"catalog.sqlite3"); self.events=queue.Queue()
-        self.busy=False; self.images=[]; self.results=[]
+        self.busy=False; self.images=[]; self.results=[]; self.cover_image=""
         self.status=tk.StringVar(value="Ready")
         style=ttk.Style(self)
         if "clam" in style.theme_names(): style.theme_use("clam")
@@ -91,16 +92,44 @@ class App(tk.Tk):
         self.button(row,"Save template",lambda:self.template(("url","niche","bsr","reviews","observed","price","currency")))
         self.button(row,"Use selected niche",self.winner)
         self.button(row,"Open source",lambda:webbrowser.open(self.results[self.selected(self.rt)]["url"]))
-        self.rt=self.table(f,("niche","market","asin","bsr","reviews","observed","price","currency","score"))
+        live=ttk.LabelFrame(f,text="Live research via authorized Keepa API (paid plan; 10 tokens per keyword search)");live.pack(fill="x",pady=4)
+        self.keepa_market=tk.StringVar(value="amazon.com"); self.keepa_niche=tk.StringVar(); self.keepa_key=tk.StringVar()
+        ttk.Combobox(live,textvariable=self.keepa_market,values=tuple(KEEPA_MARKETS),state="readonly",width=16).pack(side="left",padx=4)
+        ttk.Label(live,text="Niche").pack(side="left");ttk.Entry(live,textvariable=self.keepa_niche,width=25).pack(side="left",fill="x",expand=True,padx=3)
+        ttk.Label(live,text="API key").pack(side="left");ttk.Entry(live,textvariable=self.keepa_key,show="*",width=17).pack(side="left",padx=3)
+        self.button(live,"Search",self.live_research)
+        self.button(row,"Export evidence",self.export_research)
+        self.rt=self.table(f,("niche","market","asin","bsr","avg30","reviews","observed","price","currency","score","title"))
         row=self.bar(f); ttk.Label(row,text="Amazon URL").pack(side="left")
         self.ref=tk.StringVar(); ttk.Entry(row,textvariable=self.ref).pack(side="left",fill="x",expand=True,padx=5)
         self.button(row,"Validate / open",lambda:webbrowser.open(reference(self.ref.get())[2]))
     def import_research(self):
         path=filedialog.askopenfilename(filetypes=[("CSV","*.csv")])
         if not path:return
-        self.results=rank_csv(path); self.clear(self.rt)
-        for i,r in enumerate(self.results): self.rt.insert("","end",iid=str(i),values=[r[k] for k in ("niche","market","asin","bsr","reviews","observed","price","currency","score")])
+        self.display_research(rank_csv(path))
         self.status.set(f"{len(self.results)} references imported")
+    def display_research(self,rows):
+        self.results=rows;self.clear(self.rt)
+        for i,r in enumerate(rows):
+            self.rt.insert("","end",iid=str(i),values=[r.get(k,"") if r.get(k) is not None else "" for k in ("niche","market","asin","bsr","avg30","reviews","observed","price","currency","score","title")])
+    def live_research(self):
+        args=(self.keepa_key.get(),self.keepa_market.get(),self.keepa_niche.get())
+        if not args[0].strip() or not args[2].strip():raise ValueError("Enter Keepa key and niche.")
+        if not messagebox.askyesno("Metered request","Send this keyword search to Keepa using your API subscription? This consumes tokens."):return
+        def done(result):
+            rows,tokens=result;self.display_research(rows);self.status.set(f"{len(rows)} fresh paperback references; tokens remaining: {tokens}")
+        self.background(lambda:keepa_search(*args),done)
+    def export_research(self):
+        if not self.results:raise ValueError("Run or import research first.")
+        p=filedialog.asksaveasfilename(defaultextension=".csv",filetypes=[("CSV","*.csv")])
+        if not p:return
+        fields=("url","niche","market","asin","bsr","avg30","reviews","observed","price","currency","score","title","source")
+        with open(p,"w",encoding="utf-8-sig",newline="") as f:
+            w=csv.writer(f);w.writerow(fields)
+            for r in self.results:
+                vals=[r.get(k,"") for k in fields]
+                w.writerow(["'"+v if isinstance(v,str) and v.startswith(("=","+","-","@","\t","\r")) else v for v in vals])
+        self.status.set("Research evidence exported")
     def winner(self):
         r=self.results[self.selected(self.rt)]; self.ref.set(r["url"])
         self.vars["niche"].set(r["niche"]); self.vars["title"].set(r["niche"]+" "+self.vars["kind"].get())
@@ -117,6 +146,10 @@ class App(tk.Tk):
         row=self.bar(f)
         self.button(row,"Choose output",self.choose_output); self.button(row,"Select coloring images",self.choose_images); self.button(row,"Generate local artwork",self.local_artwork)
         self.image_label=ttk.Label(row,text="No images"); self.image_label.pack(side="left")
+        row=self.bar(f);ttk.Label(row,text="Cover theme").pack(side="left",padx=3)
+        self.cover_style=tk.StringVar(value="Ocean");ttk.Combobox(row,textvariable=self.cover_style,values=tuple(COVER_STYLES),state="readonly",width=14).pack(side="left")
+        self.button(row,"Select cover art",self.choose_cover);self.button(row,"Clear cover art",self.clear_cover)
+        self.cover_label=ttk.Label(row,text="Original vector cover");self.cover_label.pack(side="left",padx=5)
         self.note(f,"Word bank: 20+ distinct A-Z words. Journal prompts / logbook fields: one per line.")
         self.content=tk.Text(f,height=5,wrap="word"); self.content.pack(fill="both",expand=True)
         row=self.bar(f)
@@ -142,6 +175,11 @@ class App(tk.Tk):
     def choose_output(self):
         d=filedialog.askdirectory()
         if d:self.vars["output"].set(d)
+    def choose_cover(self):
+        p=filedialog.askopenfilename(filetypes=[("Images","*.png *.jpg *.jpeg")])
+        if p:self.cover_image=p;self.cover_label.configure(text=Path(p).name)
+    def clear_cover(self):
+        self.cover_image="";self.cover_label.configure(text="Original vector cover")
     def choose_images(self):
         p=filedialog.askopenfilenames(filetypes=[("Images","*.png *.jpg *.jpeg")])
         if p:self.images=list(p); self.image_label.configure(text=f"{len(p)} images")
@@ -181,7 +219,7 @@ class App(tk.Tk):
         if not output.strip() or not 1<=batch<=10: raise ValueError("Set output folder and batch 1–10.")
         if batch>1 and raw["kind"] not in ("Word search","Sudoku","Maze activity"): raise ValueError("Batch supports puzzle books only.")
         content=self.content.get("1.0","end").strip()
-        raw.update(words=content.replace(","," ").split(),prompts=content.splitlines(),images=self.images[:],
+        raw.update(words=content.replace(","," ").split(),prompts=content.splitlines(),images=self.images[:],cover_style=self.cover_style.get(),cover_image=self.cover_image,
             description=self.desc.get("1.0","end").strip(),ai={k:v.get() for k,v in self.ai.items()},reference=reference(self.ref.get())[2] if self.ref.get().strip() else "")
         if batch>1 and not messagebox.askyesno("Batch","Generate distinct puzzle volumes? Review every book for originality and rights."):return
         def work():
