@@ -11,6 +11,7 @@ from zerokdp.store import Store
 from zerokdp.ai import suggest
 from zerokdp.comfy import load_workflow,generate_images
 from zerokdp.project_flow import BANKS, ideas, idea_key, full_project, DETAIL
+from zerokdp.chatgpt_browser import open_login, idea_provider, content_provider
 from zerokdp.model_setup import diagnose,install_model,model_destination
 
 HOME=Path(os.environ.get("ZEROKDP_HOME") or (Path(os.getenv("LOCALAPPDATA",str(Path.home()/".local/share")))/"ZeroKDP"))
@@ -92,7 +93,7 @@ class App(tk.Tk):
         self.after(100,self.poll)
     def build_settings(self):
         f=self.settings_tab
-        self.note(f,"Set your pen name and output folder once. No external research service or API key is needed for offline projects.")
+        self.note(f,"Set your pen name and output folder once. ChatGPT browser mode needs no API key. Sign in to your ChatGPT account manually once.")
         self.vars["author"].set(self.store.setting("flow_author",""))
         self.vars["output"].set(self.store.setting("flow_output",str(HOME/"books")))
         self.endpoint.set(self.store.setting("flow_endpoint","https://api.openai.com/v1"))
@@ -103,9 +104,12 @@ class App(tk.Tk):
             if key=="output":self.button(row,"Browse",self.choose_output)
         row=self.bar(f);self.button(row,"Save settings",self.save_flow_settings)
         ttk.Separator(f).pack(fill="x",pady=14)
-        self.note(f,"Optional: use a configured AI provider for idea generation and original text content. API keys stay in memory. Requests may incur charges.")
-        self.use_ai=tk.BooleanVar(value=False)
-        ttk.Checkbutton(f,text="Use AI provider instead of offline ideas and text",variable=self.use_ai).pack(anchor="w")
+        self.note(f,"ChatGPT is the default idea and text provider. Use the dedicated Edge browser to sign in manually, then close that window before generation. Offline mode is optional.")
+        self.flow_mode=tk.StringVar(value="ChatGPT browser")
+        row=self.bar(f);ttk.Label(row,text="Generation mode",width=20).pack(side="left")
+        ttk.Combobox(row,textvariable=self.flow_mode,values=("ChatGPT browser","Offline","AI API"),state="readonly",width=23).pack(side="left")
+        self.button(row,"Open ChatGPT / Sign in",open_login)
+        self.note(f,"The API fields below are only used in optional AI API mode. API keys stay in memory.")
         for label,var,show in [("API base",self.endpoint,""),("Model",self.model,""),("API key",self.key,"*")]:
             row=self.bar(f);ttk.Label(row,text=label,width=20).pack(side="left")
             ttk.Entry(row,textvariable=var,show=show).pack(side="left",fill="x",expand=True,padx=8)
@@ -125,20 +129,21 @@ class App(tk.Tk):
         self.store.save_setting("flow_endpoint",self.endpoint.get());self.store.save_setting("flow_model",self.model.get())
         self.status.set("Settings saved")
     def flow_config(self):
-        if not self.use_ai.get():return None
-        if not self.model.get().strip():raise ValueError("Configure an AI model in Settings or turn off AI mode.")
+        if self.flow_mode.get()=="Offline":return None
+        if self.flow_mode.get()=="ChatGPT browser":return ("chatgpt-browser","","")
+        if not self.model.get().strip():raise ValueError("Configure an AI model in Settings or choose ChatGPT browser mode.")
         return (self.endpoint.get(),self.model.get(),self.key.get())
     def build_ideas(self):
         f=self.idea_tab
         ttk.Label(f,text="Find your next book idea",font=("Segoe UI",17,"bold")).pack(anchor="w",pady=(5,8))
-        self.note(f,"Choose a theme or leave it blank for a mix of original concepts. These are creative suggestions, not verified bestseller or sales data.")
+        self.note(f,"ChatGPT generates original book ideas. Choose a theme or leave it blank for a mix of concepts. These are creative suggestions, not verified sales data.")
         self.idea_niche=tk.StringVar();self.idea_count=tk.StringVar(value="12");self.idea_kind=tk.StringVar(value="Any");self.recycle=tk.BooleanVar(value=False)
         row=self.bar(f);ttk.Label(row,text="Theme").pack(side="left",padx=4)
         ttk.Combobox(row,textvariable=self.idea_niche,values=("",*BANKS),width=25).pack(side="left",fill="x",expand=True,padx=4)
         ttk.Label(row,text="Book type").pack(side="left")
         ttk.Combobox(row,textvariable=self.idea_kind,values=("Any",*KINDS),state="readonly",width=18).pack(side="left",padx=4)
         ttk.Label(row,text="Ideas").pack(side="left");ttk.Spinbox(row,from_=3,to=30,textvariable=self.idea_count,width=5).pack(side="left",padx=4)
-        row=self.bar(f);self.button(row,"Generate Ideas",self.generate_ideas)
+        row=self.bar(f);self.button(row,"Generate Ideas",self.generate_ideas);self.button(row,"Open ChatGPT / Sign in",open_login)
         ttk.Checkbutton(row,text="Allow previous ideas",variable=self.recycle).pack(side="left",padx=10)
         self.idea_rows=self.store.setting("flow_last_ideas",[])
         self.it=self.table(f,("title","kind","niche","concept"))
@@ -165,7 +170,8 @@ class App(tk.Tk):
             self.display_ideas(rows);self.status.set(f"{len(rows)} ideas ready" + (" — fewer distinct ideas available for this selection" if len(rows)<count else ""))
         if config:
             from zerokdp.project_flow import ai_ideas
-            self.background(lambda:ai_ideas(config,theme,count,kind,history,recycle),done)
+            provider=idea_provider if config[0]=="chatgpt-browser" else None
+            self.background(lambda:ai_ideas(config,theme,count,kind,history,recycle,provider=provider),done)
         else:done(ideas(theme,count,kind,history,recycle))
     def selected_idea(self):
         return dict(self.idea_rows[self.selected(self.it)])
@@ -210,7 +216,8 @@ class App(tk.Tk):
             self.refresh();self.qt.selection_set(str(result["id"]));self.qt.see(str(result["id"]));self.tabs.select(self.publish)
             self.status.set("Full project generated, validated and ready for review.")
         self.project_info.set("Creating your complete project...")
-        self.background(lambda:full_project(idea,author,output,self.store,lambda s:self.events.put(("progress",None,s)),config),done)
+        provider=content_provider if config and config[0]=="chatgpt-browser" else None
+        self.background(lambda:full_project(idea,author,output,self.store,lambda s:self.events.put(("progress",None,s)),config,provider),done)
     def open_last_project(self):
         f=Path(self.last_project)
         if not self.last_project or not f.is_dir():raise ValueError("No completed project folder found.")
