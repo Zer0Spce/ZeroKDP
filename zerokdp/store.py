@@ -1,5 +1,6 @@
 """Persistent publishing queue. Approval is bound to an exact package."""
 import hashlib, json, sqlite3
+from contextlib import contextmanager
 from pathlib import Path
 from datetime import datetime, timezone
 from .books import validate_package, digest
@@ -17,9 +18,12 @@ class Store:
                 approval TEXT, created TEXT NOT NULL, submitted TEXT);
             CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
             """)
+    @contextmanager
     def connect(self):
         db=sqlite3.connect(self.path,timeout=10); db.row_factory=sqlite3.Row
-        return db
+        try:
+            with db: yield db
+        finally: db.close()
     def add(self,folder):
         folder=Path(folder).resolve(); m=validate_package(folder)
         try:
