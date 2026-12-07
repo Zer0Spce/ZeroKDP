@@ -516,7 +516,15 @@ if __name__=="__main__":
         app=App(); app.withdraw(); app.update_idletasks()
         expected=("Idea Generator","Full Project","Projects","Royalties","Settings")
         if tuple(app.tabs.tab(t,"text") for t in app.tabs.tabs() if app.tabs.tab(t,"state")!="hidden")!=expected:raise RuntimeError("Missing desktop tabs")
+        if app.flow_mode.get()!="ChatGPT browser":raise RuntimeError("Unexpected default generation mode")
         app.destroy()
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch(channel="msedge",headless=True)
+            try:
+                page=browser.new_page();page.set_content("<title>ZeroKDP</title>")
+                if page.title()!="ZeroKDP":raise RuntimeError("Packaged browser driver failed")
+            finally:browser.close()
         with tempfile.TemporaryDirectory() as d:
             sample=ideas("Gardening",3,"Any",recycle=True)[0]
             result=full_project(sample,"Test Author",d,Store(Path(d)/"catalog.sqlite3"))
