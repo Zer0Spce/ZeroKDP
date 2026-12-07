@@ -275,36 +275,55 @@ class App(tk.Tk):
         if messagebox.askyesno("Record submission","Did you personally submit this exact book and receive KDP confirmation?"):
             self.store.submitted(i); self.refresh()
     def build_analytics(self):
+        from zerokdp.ledger import merge_months, filter_months, export_summary
         f=self.analytics
         row=self.bar(f); self.button(row,"Open KDP Reports",lambda:webbrowser.open("https://kdpreports.amazon.com/"))
-        self.button(row,"Save import template",lambda:self.template(FIELDS)); self.button(row,"Import snapshot",self.import_report)
+        self.button(row,"Save import template",lambda:self.template(FIELDS)); self.button(row,"Import monthly CSV/XLSX",self.import_report)
         self.button(row,"Import KDP paperback XLSX",self.import_kdp)
-        self.group=tk.StringVar(value="currency")
-        cb=ttk.Combobox(row,textvariable=self.group,values=("currency","title","marketplace","month"),state="readonly",width=14); cb.pack(side="left"); cb.bind("<<ComboboxSelected>>",lambda e:self.render_report())
-        self.note(f,"Normalize downloaded reports to template fields. Import replaces previous snapshot. Currency totals remain separate.")
+        self.note(f,"Import complete months only. Reimporting a month replaces every row for that month, including expenses. Currencies remain separate.")
+        row=self.bar(f)
+        self.group=tk.StringVar(value="currency"); self.start_month=tk.StringVar(); self.end_month=tk.StringVar()
+        cb=ttk.Combobox(row,textvariable=self.group,values=("currency","title","marketplace","month"),state="readonly",width=14); cb.pack(side="left"); cb.bind("<<ComboboxSelected>>",lambda e:self.safe(self.render_report))
+        for label,var in [("From YYYY-MM",self.start_month),("To YYYY-MM",self.end_month)]:
+            ttk.Label(row,text=label).pack(side="left",padx=4); ttk.Entry(row,textvariable=var,width=10).pack(side="left")
+        self.button(row,"Apply",self.render_report); self.button(row,"Export CSV",self.export_royalties)
         self.at=self.table(f,("currency","group","units","royalties","expenses","net"))
-        self.report=self.store.setting("royalty_snapshot",[]); self.render_report()
+        self.report=self.store.setting("royalty_ledger",self.store.setting("royalty_snapshot",[])); self.render_report()
         row=ttk.LabelFrame(f,text="Royalty estimate — enter current marketplace printing cost and rate"); row.pack(fill="x")
         self.price=tk.StringVar(value="9.99"); self.cost=tk.StringVar(value="3.00"); self.rate=tk.StringVar(value="0.60")
         for label,var in [("List price",self.price),("Print cost",self.cost),("Rate",self.rate)]:
             ttk.Label(row,text=label).pack(side="left",padx=3); ttk.Entry(row,textvariable=var,width=10).pack(side="left")
         self.est=ttk.Label(row,text=""); self.button(row,"Calculate",lambda:self.est.configure(text=f"Royalty: {royalty(self.price.get(),self.cost.get(),self.rate.get())}")); self.est.pack(side="left")
         self.button(self.bar(f),"Official print costs",lambda:webbrowser.open("https://kdp.amazon.com/en_US/help/topic/G201834340"))
+    def save_royalties(self,rows):
+        from zerokdp.ledger import merge_months
+        months=sorted({r["date"][:7] for r in rows})
+        if not messagebox.askyesno("Confirm complete monthly reports","Replace all existing records (including expenses) for "+", ".join(months)+"? Only proceed if these are complete monthly snapshots."):return False
+        merged=merge_months(self.report,rows)
+        self.store.save_setting("royalty_ledger",merged); self.report=merged
+        self.start_month.set(""); self.end_month.set(""); self.render_report(); return True
     def import_report(self):
         p=filedialog.askopenfilename(filetypes=[("Reports","*.csv *.xlsx")])
-        if p:
-            rows=read_report(p); self.store.save_setting("royalty_snapshot",rows); self.report=rows; self.render_report()
+        if p:self.save_royalties(read_report(p))
     def import_kdp(self):
         p=filedialog.askopenfilename(filetypes=[("KDP XLSX","*.xlsx")])
         if not p:return
         month=simpledialog.askstring("Report month","Enter the month this prior-month report covers (YYYY-MM):",parent=self)
         if not month:return
-        rows=read_kdp_paperback(p,month); self.store.save_setting("royalty_snapshot",rows)
-        self.report=rows; self.render_report()
-        messagebox.showinfo("Imported","Royalties from paperback detail rows only. Expenses were not in the report and are set to zero; net excludes expenses.")
+        rows=read_kdp_paperback(p,month)
+        if self.save_royalties(rows):messagebox.showinfo("Imported","Paperback detail rows only. Expenses are zero because this report does not include expenses; net excludes unreported expenses.")
+    def filtered_royalties(self):
+        from zerokdp.ledger import filter_months
+        return filter_months(self.report,self.start_month.get().strip(),self.end_month.get().strip())
+    def export_royalties(self):
+        from zerokdp.ledger import export_summary
+        rows=self.filtered_royalties()
+        p=filedialog.asksaveasfilename(defaultextension=".csv",filetypes=[("CSV","*.csv")])
+        if p:export_summary(p,rows,self.group.get()); self.status.set("Royalty summary exported")
     def render_report(self):
+        rows=totals(self.filtered_royalties(),self.group.get())
         self.clear(self.at)
-        for r in totals(self.report,self.group.get()):self.at.insert("","end",values=r)
+        for r in rows:self.at.insert("","end",values=r)
 
 if __name__=="__main__":
     if len(sys.argv)==3 and sys.argv[1]=="--smoke-test":
