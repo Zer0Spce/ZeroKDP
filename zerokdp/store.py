@@ -2,7 +2,7 @@
 import hashlib, json, sqlite3
 from contextlib import contextmanager
 from pathlib import Path
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from .books import validate_package, digest
 
 def now(): return datetime.now(timezone.utc).isoformat()
@@ -18,6 +18,8 @@ class Store:
                 approval TEXT, created TEXT NOT NULL, submitted TEXT);
             CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
             """)
+            if 'kdp_draft' not in {row[1] for row in db.execute('PRAGMA table_info(books)')}:
+                db.execute('ALTER TABLE books ADD COLUMN kdp_draft TEXT')
     @contextmanager
     def connect(self):
         db=sqlite3.connect(self.path,timeout=10); db.row_factory=sqlite3.Row
@@ -60,3 +62,17 @@ class Store:
     def setting(self,key,default=None):
         with self.connect() as db: row=db.execute("SELECT value FROM settings WHERE key=?",(key,)).fetchone()
         return json.loads(row[0]) if row else default
+
+    def record_draft(self,ident):
+        self.ready(ident)
+        with self.connect() as db:
+            db.execute("UPDATE books SET kdp_draft=COALESCE(kdp_draft,?) WHERE id=? AND state='approved'",(now(),ident))
+    def weekly_counts(self,current=None):
+        current=current or datetime.now(timezone.utc)
+        current=current.astimezone(timezone.utc)
+        start=(current-timedelta(days=(current.weekday()+1)%7)).replace(hour=0,minute=0,second=0,microsecond=0)
+        end=start+timedelta(days=7)
+        with self.connect() as db:
+            drafts=db.execute("SELECT COUNT(*) FROM books WHERE kdp_draft>=? AND kdp_draft<?",(start.isoformat(),end.isoformat())).fetchone()[0]
+            submits=db.execute("SELECT COUNT(*) FROM books WHERE submitted>=? AND submitted<?",(start.isoformat(),end.isoformat())).fetchone()[0]
+        return drafts,submits,end
