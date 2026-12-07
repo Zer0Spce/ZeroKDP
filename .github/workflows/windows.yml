@@ -1,0 +1,46 @@
+name: Windows Check
+on:
+  push:
+    branches: [main, "zero-kdp/**"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt pyinstaller
+      - name: Compile Python
+        run: python -m compileall -q app.py zerokdp tests
+      - name: Core and PDF smoke tests
+        run: python -m unittest discover -s tests -v
+      - name: Build portable Windows executable
+        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name ZeroKDP --collect-data reportlab --collect-all playwright app.py
+      - name: Verify executable exists
+        shell: pwsh
+        run: |
+          if (!(Test-Path dist/ZeroKDP.exe)) { throw "Missing executable" }
+      - name: Launch packaged application and generate test PDF
+        shell: pwsh
+        run: |
+          $env:ZEROKDP_HOME = Join-Path $env:RUNNER_TEMP "ZeroKDP-smoke"
+          $marker = Join-Path $env:RUNNER_TEMP "zerokdp-smoke-result.txt"
+          Remove-Item $marker -ErrorAction SilentlyContinue
+          $proc = Start-Process -FilePath (Resolve-Path dist/ZeroKDP.exe) -ArgumentList @("--smoke-test", ('"' + $marker + '"')) -PassThru
+          if (!$proc.WaitForExit(240000)) { $proc.Kill(); if (Test-Path $marker) { Get-Content $marker -Raw }; throw "Packaged application smoke test timed out" }
+          if ($proc.ExitCode -ne 0 -or !(Test-Path $marker) -or (Get-Content $marker -Raw) -ne "OK") { if (Test-Path $marker) { Get-Content $marker -Raw }; throw "Packaged application failed smoke test" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ZeroKDP-Windows-Portable
+          path: dist/ZeroKDP.exe
+          if-no-files-found: error
