@@ -3,6 +3,7 @@ import csv, json, os, queue, secrets, sys, tempfile, threading, webbrowser, uuid
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, simpledialog
+from zerokdp import __version__
 from zerokdp.books import KINDS, FORMATS, COVER_STYLES, generate, validate_package
 from zerokdp.research import reference, rank_csv, royalty
 from zerokdp.analytics import FIELDS, read_report, read_kdp_paperback, totals
@@ -19,7 +20,7 @@ WORDS="forest river mountain ocean valley waterfall canyon meadow woodland shore
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("ZeroKDP | Publishing Studio — preview")
+        self.title(f"ZeroKDP V{__version__} | Publishing Studio")
         self.geometry("1120x820"); self.minsize(860,700)
         self.store=Store(HOME/"catalog.sqlite3"); self.events=queue.Queue()
         self.busy=False; self.images=[]; self.results=[]; self.cover_image=""
@@ -27,7 +28,7 @@ class App(tk.Tk):
         style=ttk.Style(self)
         if "clam" in style.theme_names(): style.theme_use("clam")
         style.configure("TButton",padding=6)
-        ttk.Label(self,text="ZeroKDP  |  Publishing Studio",font=("Segoe UI",21,"bold"),padding=12).pack(anchor="w")
+        ttk.Label(self,text=f"ZeroKDP  |  Publishing Studio  ·  {__version__}",font=("Segoe UI",21,"bold"),padding=12).pack(anchor="w")
         self.tabs=ttk.Notebook(self); self.tabs.pack(fill="both",expand=True,padx=12)
         self.research=self.tab("Research / Winner")
         self.studio=self.tab("Book Studio")
@@ -478,7 +479,10 @@ class App(tk.Tk):
 
 if __name__=="__main__":
     if len(sys.argv)==3 and sys.argv[1]=="--smoke-test":
-        app=App(); app.withdraw(); app.update_idletasks(); app.destroy()
+        app=App(); app.withdraw(); app.update_idletasks()
+        expected=("Research / Winner","Book Studio","Full Automation","Publishing Queue","Royalty Analytics")
+        if tuple(app.tabs.tab(t,"text") for t in app.tabs.tabs())!=expected:raise RuntimeError("Missing desktop tabs")
+        app.destroy()
         with tempfile.TemporaryDirectory() as d:
             folder,_=generate(dict(title="Packaged Smoke Test",author="Test",niche="Maze",kind="Maze activity",trim="6 x 9",count=11,seed=9,ai={"text":"no","images":"no","translations":"no"}),d)
             validate_package(folder)
