@@ -511,24 +511,52 @@ class App(tk.Tk):
         self.clear(self.at)
         for r in rows:self.at.insert("","end",values=r)
 
-if __name__=="__main__":
-    if len(sys.argv)==3 and sys.argv[1]=="--smoke-test":
-        app=App(); app.withdraw(); app.update_idletasks()
+def initialize_runtime():
+    # Windowed PyInstaller applications have no standard streams. Playwright's
+    # subprocess transport needs a real stderr handle, including on Windows.
+    HOME.mkdir(parents=True,exist_ok=True)
+    if sys.stdin is None:sys.stdin=open(os.devnull,"r",encoding="utf-8")
+    if sys.stdout is None:sys.stdout=open(HOME/"runtime.log","a",encoding="utf-8",buffering=1)
+    if sys.stderr is None:sys.stderr=sys.stdout
+    if os.name=="nt" and getattr(sys,"frozen",False):
+        # Don't inject bundled DLL search paths into external Edge/Node children.
+        import ctypes
+        ctypes.windll.kernel32.SetDllDirectoryW(None)
+
+def smoke_test(marker):
+    marker=Path(marker)
+    def stage(name):marker.write_text(name,encoding="utf-8")
+    try:
+        stage("Starting desktop")
+        app=App();app.withdraw();app.update_idletasks()
         expected=("Idea Generator","Full Project","Projects","Royalties","Settings")
         if tuple(app.tabs.tab(t,"text") for t in app.tabs.tabs() if app.tabs.tab(t,"state")!="hidden")!=expected:raise RuntimeError("Missing desktop tabs")
         if app.flow_mode.get()!="ChatGPT browser":raise RuntimeError("Unexpected default generation mode")
         app.destroy()
+        stage("Starting packaged Playwright driver")
         from playwright.sync_api import sync_playwright
         with sync_playwright() as pw:
-            browser=pw.chromium.launch(channel="msedge",headless=True)
+            stage("Launching installed Edge")
+            browser=pw.chromium.launch(channel="msedge",headless=True,timeout=30000)
             try:
-                page=browser.new_page();page.set_content("<title>ZeroKDP</title>")
+                page=browser.new_page();page.set_content("<title>ZeroKDP</title>",timeout=10000)
                 if page.title()!="ZeroKDP":raise RuntimeError("Packaged browser driver failed")
             finally:browser.close()
+        stage("Generating test book")
         with tempfile.TemporaryDirectory() as d:
             sample=ideas("Gardening",3,"Any",recycle=True)[0]
             result=full_project(sample,"Test Author",d,Store(Path(d)/"catalog.sqlite3"))
             validate_package(result["folder"])
-        Path(sys.argv[2]).write_text("OK",encoding="utf-8")
+        stage("OK")
+    except BaseException:
+        import traceback
+        stage(traceback.format_exc())
+        return 1
+    return 0
+
+if __name__=="__main__":
+    initialize_runtime()
+    if len(sys.argv)==3 and sys.argv[1]=="--smoke-test":
+        sys.exit(smoke_test(sys.argv[2]))
     else:
         App().mainloop()
