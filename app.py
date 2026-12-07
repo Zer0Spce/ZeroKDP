@@ -104,11 +104,11 @@ class App(tk.Tk):
             if key=="output":self.button(row,"Browse",self.choose_output)
         row=self.bar(f);self.button(row,"Save settings",self.save_flow_settings)
         ttk.Separator(f).pack(fill="x",pady=14)
-        self.note(f,"ChatGPT is the default idea and text provider. Use the dedicated Edge browser to sign in manually, then close that window before generation. Offline mode is optional.")
+        self.note(f,"ChatGPT is the default idea and text provider. Use the dedicated Edge browser to sign in manually. Leave that window open; generation reconnects to it. Offline mode is optional.")
         self.flow_mode=tk.StringVar(value="ChatGPT browser")
         row=self.bar(f);ttk.Label(row,text="Generation mode",width=20).pack(side="left")
         ttk.Combobox(row,textvariable=self.flow_mode,values=("ChatGPT browser","Offline","AI API"),state="readonly",width=23).pack(side="left")
-        self.button(row,"Open ChatGPT / Sign in",open_login)
+        self.button(row,"Open ChatGPT / Sign in",self.open_chatgpt)
         self.note(f,"The API fields below are only used in optional AI API mode. API keys stay in memory.")
         for label,var,show in [("API base",self.endpoint,""),("Model",self.model,""),("API key",self.key,"*")]:
             row=self.bar(f);ttk.Label(row,text=label,width=20).pack(side="left")
@@ -118,6 +118,8 @@ class App(tk.Tk):
         self.note(f,"Advanced tools are optional. The standard Idea Generator and Full Project workflow needs none of these.")
         row=self.bar(f);self.button(row,"Open advanced Book Studio",self.show_advanced)
         self.button(row,"Local AI setup",self.local_setup)
+    def open_chatgpt(self):
+        self.background(open_login,lambda _:self.status.set("ChatGPT window opened. Complete any sign-in manually; leave the window open."))
     def show_advanced(self):
         self.tabs.add(self.studio,text="Advanced Book Studio");self.tabs.select(self.studio)
     def save_flow_settings(self):
@@ -143,7 +145,7 @@ class App(tk.Tk):
         ttk.Label(row,text="Book type").pack(side="left")
         ttk.Combobox(row,textvariable=self.idea_kind,values=("Any",*KINDS),state="readonly",width=18).pack(side="left",padx=4)
         ttk.Label(row,text="Ideas").pack(side="left");ttk.Spinbox(row,from_=3,to=30,textvariable=self.idea_count,width=5).pack(side="left",padx=4)
-        row=self.bar(f);self.button(row,"Generate Ideas",self.generate_ideas);self.button(row,"Open ChatGPT / Sign in",open_login)
+        row=self.bar(f);self.button(row,"Generate Ideas",self.generate_ideas);self.button(row,"Open ChatGPT / Sign in",self.open_chatgpt)
         ttk.Checkbutton(row,text="Allow previous ideas",variable=self.recycle).pack(side="left",padx=10)
         self.idea_rows=self.store.setting("flow_last_ideas",[])
         self.it=self.table(f,("title","kind","niche","concept"))
@@ -170,7 +172,8 @@ class App(tk.Tk):
             self.display_ideas(rows);self.status.set(f"{len(rows)} ideas ready" + (" — fewer distinct ideas available for this selection" if len(rows)<count else ""))
         if config:
             from zerokdp.project_flow import ai_ideas
-            provider=idea_provider if config[0]=="chatgpt-browser" else None
+            from zerokdp.chatgpt_browser import request_json
+            provider=(lambda _e,_m,_k,p:request_json(p,lambda s:self.events.put(("progress",None,s)))) if config[0]=="chatgpt-browser" else None
             self.background(lambda:ai_ideas(config,theme,count,kind,history,recycle,provider=provider),done)
         else:done(ideas(theme,count,kind,history,recycle))
     def selected_idea(self):
@@ -541,6 +544,12 @@ def smoke_test(marker):
             try:
                 page=browser.new_page();page.set_content("<title>ZeroKDP</title>",timeout=10000)
                 if page.title()!="ZeroKDP":raise RuntimeError("Packaged browser driver failed")
+                from zerokdp.chatgpt_browser import live_composer,enter_prompt,send_prompt,assistant_texts
+                page.set_content("""<main><div id="prompt-textarea" style="display:none"></div><textarea placeholder="Ask anything"></textarea><button aria-label="Send prompt" onclick="document.querySelector('textarea').dataset.sent='yes'">Send</button><div data-message-author-role="assistant">Ready</div></main>""")
+                if not live_composer(page):raise RuntimeError("Composer fallback detection failed")
+                enter_prompt(page,"ZeroKDP fixture prompt",timeout=5);send_prompt(page,timeout=5)
+                if page.locator("textarea").get_attribute("data-sent")!="yes":raise RuntimeError("Composer send failed")
+                if assistant_texts(page)!=["Ready"]:raise RuntimeError("Assistant capture failed")
             finally:browser.close()
         stage("Generating test book")
         with tempfile.TemporaryDirectory() as d:
