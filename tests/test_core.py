@@ -79,4 +79,37 @@ class Production(unittest.TestCase):
             raw=spec("Word search");raw["ai"]["text"]="select"
             with self.assertRaises(ValueError):generate(raw,d)
 
+class AutomationAndReports(unittest.TestCase):
+    def test_plan_resume(self):
+        from zerokdp.automation import load_plan,execute_plan
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"plan.json"; p.write_text(json.dumps({"version":1,"books":[spec("Maze activity")]}))
+            jobs=load_plan(p); store=Store(Path(d)/"queue.db")
+            result=execute_plan(jobs,d,store)
+            self.assertIsNone(result["error"]); self.assertEqual(len(result["completed"]),1)
+            result=execute_plan(jobs,d,store)
+            self.assertEqual(len(result["skipped"]),1)
+            self.assertEqual(len(store.list()),1)
+    def test_royalty_workbook(self):
+        from openpyxl import Workbook
+        from zerokdp.analytics import read_kdp_paperback
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"report.xlsx"; w=Workbook(); w.active.title="Total Earnings"
+            ws=w.create_sheet("Paperback Royalty")
+            ws.append(["Title","Marketplace","Currency","Net Units Sold","Royalty"])
+            ws.append(["Book A","Amazon.com","USD",3,9])
+            ws.append(["Total",None,"USD",3,9]); w.save(p); w.close()
+            rows=read_kdp_paperback(p,"2026-11")
+            self.assertEqual(len(rows),1)
+            self.assertEqual(totals(rows),[("USD","USD",3,"9","0","9")])
+    def test_weekly_counts(self):
+        from datetime import datetime,timezone
+        with tempfile.TemporaryDirectory() as d:
+            f,m=generate(spec("Maze activity"),d); store=Store(Path(d)/"queue.db")
+            i=store.add(f); store.approve(i); store.record_draft(i); store.record_draft(i)
+            store.submitted(i)
+            drafts,submissions,reset=store.weekly_counts()
+            self.assertEqual((drafts,submissions),(1,1));self.assertEqual(reset.weekday(),6)
+            self.assertEqual(reset.hour,0)
+
 if __name__=="__main__":unittest.main()
