@@ -99,23 +99,23 @@ def coloring_pages(theme,count,folder,seed):
     folder=Path(folder);folder.mkdir(parents=True,exist_ok=True)
     rng=Random(seed);files=[]
     for i in range(count):
-        im=Image.new("L",(1800,2400),255);d=ImageDraw.Draw(im)
-        cx,cy=900,1200
+        im=Image.new("L",(2400,3200),255);d=ImageDraw.Draw(im)
+        cx,cy=1200,1600
         sides=5+i%8;phase=rng.random()*math.pi; rings=4+i%4
         for j in range(1,rings+1):
-            radius=90+j*95
+            radius=120+j*126
             pts=[(cx+radius*math.cos(phase+2*math.pi*k/sides),cy+radius*math.sin(phase+2*math.pi*k/sides)) for k in range(sides)]
-            d.line(pts+[pts[0]],fill=0,width=8,joint="curve")
+            d.line(pts+[pts[0]],fill=0,width=10,joint="curve")
             if j>1:
                 for k in range(sides):
                     x,y=pts[k];a,b=prev[k]
-                    d.line((x,y,a,b),fill=0,width=7)
+                    d.line((x,y,a,b),fill=0,width=9)
             prev=pts
         for k in range(sides):
-            angle=phase+2*math.pi*k/sides; r=760
+            angle=phase+2*math.pi*k/sides; r=1013
             x,y=cx+r*math.cos(angle),cy+r*math.sin(angle)
-            q=40+int(45*rng.random());d.ellipse((x-q,y-q,x+q,y+q),outline=0,width=8)
-        d.rounded_rectangle((65,65,1735,2335),radius=55,outline=0,width=8)
+            q=53+int(60*rng.random());d.ellipse((x-q,y-q,x+q,y+q),outline=0,width=10)
+        d.rounded_rectangle((85,85,2315,3115),radius=73,outline=0,width=10)
         path=folder/f"page-{i+1:03d}.png";im.save(path);files.append(str(path))
     return files
 
@@ -127,7 +127,8 @@ def spec_for_idea(idea,author,seed,ai_config=None,provider=None):
               kind=typ,trim="8.5 x 11",count=count,seed=seed,cover_style=list(COVER_STYLES)[seed%len(COVER_STYLES)],
               ai={"text":"no","images":"no","translations":"no"})
     if typ=="Word search":
-        spec["words"]=BANKS.get(theme,"").split()
+        bank=next((v for k,v in BANKS.items() if k.casefold()==theme.casefold()),"")
+        spec["words"]=bank.split()
         if not spec["words"] and not ai_config:raise ValueError("Custom word search niches need AI content settings or a built-in theme.")
     elif typ=="Guided journal":spec["prompts"]=journal_prompts(theme,count)
     elif typ=="Logbook":spec["prompts"]=log_fields(theme)
