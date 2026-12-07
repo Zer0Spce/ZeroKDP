@@ -207,4 +207,27 @@ class V5Production(unittest.TestCase):
             self.assertIsNone(result["error"]);self.assertEqual(len(result["completed"]),2)
         with self.assertRaises(ValueError):build_ai_plan(["Forest","forest"],"Author","Maze activity","6 x 9",11,"","","",provider=provider)
 
+class ModelSetup(unittest.TestCase):
+    def test_verified_model_download(self):
+        import hashlib,io
+        from zerokdp.model_setup import install_model,model_destination,trusted_download_url
+        header=json.dumps({"weight":{"dtype":"U8","shape":[1],"data_offsets":[0,1]}}).encode()
+        raw=len(header).to_bytes(8,"little")+header+b"\x01"
+        checksum=hashlib.sha256(raw).hexdigest()
+        class Response(io.BytesIO):
+            headers={"Content-Length":str(len(raw))}
+        class Opener:
+            def open(self,*a,**kw):return Response(raw)
+        url="https://huggingface.co/example/model/resolve/main/model.safetensors"
+        with tempfile.TemporaryDirectory() as d:
+            folder=Path(d)/"checkpoints";folder.mkdir()
+            with self.assertRaises(ValueError):install_model(url,"0"*64,folder,opener=Opener())
+            self.assertEqual(list(folder.iterdir()),[])
+            dest=install_model(url,checksum,folder,opener=Opener())
+            self.assertEqual(dest.read_bytes(),raw)
+            self.assertEqual(install_model(url,checksum,folder,opener=Opener()),dest)
+            with self.assertRaises(ValueError):install_model(url,"0"*64,folder,opener=Opener())
+            with self.assertRaises(ValueError):model_destination("https://huggingface.co/example/model/resolve/main/model.ckpt",folder)
+            with self.assertRaises(ValueError):trusted_download_url("https://huggingface.co.evil.test/model.safetensors",True)
+
 if __name__=="__main__":unittest.main()
