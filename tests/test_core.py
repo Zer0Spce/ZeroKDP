@@ -230,4 +230,23 @@ class ModelSetup(unittest.TestCase):
             with self.assertRaises(ValueError):model_destination("https://huggingface.co/example/model/resolve/main/model.ckpt",folder)
             with self.assertRaises(ValueError):trusted_download_url("https://huggingface.co.evil.test/model.safetensors",True)
 
+class MultiMarket(unittest.TestCase):
+    def test_partial_market_recovery(self):
+        from zerokdp.keepa import search_many
+        calls=[]
+        def provider(key,market,niche):
+            calls.append(market)
+            if market=="amazon.de":raise ValueError("test service failure")
+            return [{"market":market}],100
+        rows,tokens,error=search_many("test",["amazon.com","amazon.co.uk","amazon.de","amazon.fr"],"Maze",provider=provider)
+        self.assertEqual([r["market"] for r in rows],["amazon.com","amazon.co.uk"])
+        self.assertEqual(calls,["amazon.com","amazon.co.uk","amazon.de"])
+        self.assertIn("amazon.de",error)
+    def test_stop_on_low_tokens(self):
+        from zerokdp.keepa import search_many
+        rows,tokens,error=search_many("test",["amazon.com","amazon.co.uk"],"Maze",provider=lambda k,m,n:([{"market":m}],0))
+        self.assertEqual(len(rows),1)
+        self.assertEqual(tokens,0)
+        self.assertIn("fewer than 10",error)
+
 if __name__=="__main__":unittest.main()
