@@ -275,6 +275,34 @@ class OneClickFlow(unittest.TestCase):
             self.assertEqual(result["metadata"]["title"],"Forest Leisure Puzzles")
 
 class ChatGPTBrowser(unittest.TestCase):
+    def test_manual_verification_wait_resumes(self):
+        from unittest.mock import patch
+        from zerokdp.chatgpt_browser import wait_composer
+        class Page:
+            url="https://chatgpt.com/"
+            ticks=0
+            def is_closed(self):return False
+            def wait_for_timeout(self,ms):self.ticks+=1
+        page=Page();messages=[]
+        with patch("zerokdp.chatgpt_browser.verification_page",side_effect=lambda p:p.ticks<3),patch("zerokdp.chatgpt_browser.live_composer",side_effect=lambda p:p.ticks>=3) as ready:
+            wait_composer(page,messages.append,timeout=10,clock=lambda:page.ticks)
+            self.assertEqual(page.ticks,3)
+            self.assertEqual(ready.call_count,1)
+            self.assertTrue(any("human verification" in m for m in messages))
+            self.assertIn("Continuing automatically",messages[-1])
+    def test_manual_verification_timeout(self):
+        from unittest.mock import patch
+        from zerokdp.chatgpt_browser import wait_composer
+        class Page:
+            url="https://chatgpt.com/"
+            ticks=0
+            def is_closed(self):return False
+            def wait_for_timeout(self,ms):self.ticks+=1
+        page=Page()
+        with patch("zerokdp.chatgpt_browser.verification_page",return_value=True),patch("zerokdp.chatgpt_browser.live_composer") as ready:
+            with self.assertRaisesRegex(ValueError,"human verification"):wait_composer(page,timeout=4,clock=lambda:page.ticks)
+            ready.assert_not_called()
+
     def test_tagged_json(self):
         from zerokdp.chatgpt_browser import tagged_json
         raw='old {"zerokdp_request_id":"old","ideas":[]}\n'+'json\n{"zerokdp_request_id":"new","ideas":[{"title":"A"}]}\nCopy'
