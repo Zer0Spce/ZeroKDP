@@ -62,6 +62,10 @@ def open_login():
             page=context.new_page();page.goto(URL,wait_until="domcontentloaded",timeout=60000)
         page.bring_to_front()
 
+def open_normal_chatgpt():
+    """Open the ordinary user-controlled browser without automation or profile flags."""
+    subprocess.Popen([edge_exe(),URL],shell=False)
+
 def tagged_json(text,request_id):
     decoder=json.JSONDecoder()
     for i,c in enumerate(text):
@@ -85,6 +89,15 @@ def live_composer(page):
       return false;
     }""",list(PROMPT_SELECTORS))
 
+def verification_page(page):
+    return page.evaluate("""() => {
+      const title=document.title.toLowerCase();
+      const body=(document.body?.innerText||'').toLowerCase();
+      return title.includes('just a moment') ||
+        body.includes('verify you are human') ||
+        !!document.querySelector('iframe[src*="challenges.cloudflare.com"],#challenge-running,#challenge-stage');
+    }""")
+
 def wait_composer(page,progress=lambda s:None,timeout=120):
     from playwright.sync_api import Error
     deadline=time.monotonic()+timeout
@@ -92,7 +105,9 @@ def wait_composer(page,progress=lambda s:None,timeout=120):
     while time.monotonic()<deadline:
         if page.is_closed():raise ValueError("ChatGPT tab was closed.")
         try:
-            if urlsplit(page.url).hostname=="chatgpt.com" and live_composer(page):return
+            if urlsplit(page.url).hostname=="chatgpt.com":
+                if verification_page(page):raise ValueError("Cloudflare verification detected. Complete it manually. If it repeats, select ChatGPT (normal browser) in Settings and use the assisted workflow, or configure the official API.")
+                if live_composer(page):return
         except Error:pass
         if not announced:
             progress("Waiting for ChatGPT's live prompt box. If a sign-in or verification screen appears, complete it manually in Edge.")
@@ -183,6 +198,7 @@ def request_json(prompt,progress=lambda s:None,timeout=300):
             if page.is_closed():raise ValueError("ChatGPT tab was closed.")
             try:
                 if urlsplit(page.url).hostname=="chatgpt.com":
+                    if verification_page(page):raise ValueError("Cloudflare verification interrupted generation. Complete it manually or use the normal-browser assisted mode.")
                     raw=next((t for t in reversed(assistant_texts(page)) if tagged_json(t,request_id) is not None),"")
                     value=tagged_json(raw,request_id)
                     generating=page.evaluate("""selectors => {
@@ -200,12 +216,16 @@ def request_json(prompt,progress=lambda s:None,timeout=300):
 def idea_provider(_endpoint,_model,_key,prompt):
     return request_json(prompt)
 
-def content_provider(_endpoint,_model,_key,niche,kind):
-    prompt=("Generate original English paperback content. Return JSON with title, description, words (at least 40 distinct "
+def content_prompt(niche,kind):
+    return ("Generate original English paperback content. Return JSON with title, description, words (at least 40 distinct "
             "thematic A-Z words, length 3-15), prompts (36 distinct original journal prompts or 5 short logbook fields). "
             "Use printable ASCII only. No copied listings, trademarked phrases or sales claims. "
             "Theme: "+niche+"; type: "+kind+".")
-    data=request_json(prompt)
-    if not all(isinstance(data.get(k),str) for k in ("title","description")) or not all(isinstance(data.get(k),list) and all(isinstance(x,str) for x in data[k]) for k in ("words","prompts")):
+
+def content_provider(_endpoint,_model,_key,niche,kind):
+    return validate_content(request_json(content_prompt(niche,kind)))
+
+def validate_content(data):
+    if not isinstance(data,dict) or not all(isinstance(data.get(k),str) for k in ("title","description")) or not all(isinstance(data.get(k),list) and all(isinstance(x,str) for x in data[k]) for k in ("words","prompts")):
         raise ValueError("ChatGPT returned invalid content fields.")
     return data
