@@ -5,13 +5,12 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, simpledialog
 from zerokdp import __version__
 from zerokdp.books import KINDS, FORMATS, COVER_STYLES, generate, validate_package
-from zerokdp.research import reference, rank_csv, royalty
+from zerokdp.research import reference, royalty
 from zerokdp.analytics import FIELDS, read_report, read_kdp_paperback, totals
-from zerokdp.automation import load_plan, execute_plan, example, build_ai_plan
 from zerokdp.store import Store
 from zerokdp.ai import suggest
 from zerokdp.comfy import load_workflow,generate_images
-from zerokdp.keepa import MARKETS as KEEPA_MARKETS, search_many as keepa_search_many
+from zerokdp.project_flow import BANKS, ideas, idea_key, full_project, DETAIL
 from zerokdp.model_setup import diagnose,install_model,model_destination
 
 HOME=Path(os.environ.get("ZEROKDP_HOME") or (Path(os.getenv("LOCALAPPDATA",str(Path.home()/".local/share")))/"ZeroKDP"))
@@ -30,12 +29,17 @@ class App(tk.Tk):
         style.configure("TButton",padding=6)
         ttk.Label(self,text=f"ZeroKDP  |  Publishing Studio  ·  {__version__}",font=("Segoe UI",21,"bold"),padding=12).pack(anchor="w")
         self.tabs=ttk.Notebook(self); self.tabs.pack(fill="both",expand=True,padx=12)
-        self.research=self.tab("Research / Winner")
-        self.studio=self.tab("Book Studio")
-        self.automation=self.tab("Full Automation")
-        self.publish=self.tab("Publishing Queue")
-        self.analytics=self.tab("Royalty Analytics")
-        self.build_research(); self.build_studio(); self.build_automation(); self.build_publish(); self.build_analytics()
+        self.idea_tab=self.tab("Idea Generator")
+        self.project_tab=self.tab("Full Project")
+        self.publish=self.tab("Projects")
+        self.analytics=self.tab("Royalties")
+        self.settings_tab=self.tab("Settings")
+        self.studio=self.tab("Advanced Book Studio")
+        self.ref=tk.StringVar()
+        self.build_studio()
+        self.tabs.hide(self.studio)
+        self.build_settings(); self.build_ideas(); self.build_project(); self.build_publish(); self.build_analytics()
+        self.tabs.select(self.idea_tab)
         ttk.Label(self,textvariable=self.status,padding=10).pack(fill="x")
         self.after(100,self.poll); self.protocol("WM_DELETE_WINDOW",self.close)
     def close(self):
@@ -86,59 +90,132 @@ class App(tk.Tk):
                     else: self.status.set("Ready"); self.safe(lambda:cb(val))
         except queue.Empty: pass
         self.after(100,self.poll)
-    def build_research(self):
-        f=self.research
-        self.note(f,"Import real observed evidence. Scores are a heuristic, not estimated sales. Compare BSR within the same category and marketplace.")
-        row=self.bar(f)
-        self.button(row,"Import research CSV",self.import_research)
-        self.button(row,"Save template",lambda:self.template(("url","niche","bsr","reviews","observed","price","currency")))
-        self.button(row,"Use selected niche",self.winner)
-        self.button(row,"Open source",lambda:webbrowser.open(self.results[self.selected(self.rt)]["url"]))
-        live=ttk.LabelFrame(f,text="Live research via authorized Keepa API (paid plan; 10 tokens per keyword search)");live.pack(fill="x",pady=4)
-        self.keepa_market=tk.StringVar(value="amazon.com"); self.keepa_niche=tk.StringVar(); self.keepa_key=tk.StringVar()
-        ttk.Combobox(live,textvariable=self.keepa_market,values=("All supported",*KEEPA_MARKETS),state="readonly",width=16).pack(side="left",padx=4)
-        ttk.Label(live,text="Niche").pack(side="left");ttk.Entry(live,textvariable=self.keepa_niche,width=25).pack(side="left",fill="x",expand=True,padx=3)
-        ttk.Label(live,text="API key").pack(side="left");ttk.Entry(live,textvariable=self.keepa_key,show="*",width=17).pack(side="left",padx=3)
-        self.button(live,"Search",self.live_research)
-        self.button(row,"Export evidence",self.export_research)
-        self.rt=self.table(f,("niche","market","asin","bsr","avg30","reviews","observed","price","currency","score","title"))
-        row=self.bar(f); ttk.Label(row,text="Amazon URL").pack(side="left")
-        self.ref=tk.StringVar(); ttk.Entry(row,textvariable=self.ref).pack(side="left",fill="x",expand=True,padx=5)
-        self.button(row,"Validate / open",lambda:webbrowser.open(reference(self.ref.get())[2]))
-    def import_research(self):
-        path=filedialog.askopenfilename(filetypes=[("CSV","*.csv")])
-        if not path:return
-        self.display_research(rank_csv(path))
-        self.status.set(f"{len(self.results)} references imported")
-    def display_research(self,rows):
-        self.results=rows;self.clear(self.rt)
-        for i,r in enumerate(rows):
-            self.rt.insert("","end",iid=str(i),values=[r.get(k,"") if r.get(k) is not None else "" for k in ("niche","market","asin","bsr","avg30","reviews","observed","price","currency","score","title")])
-    def live_research(self):
-        key=self.keepa_key.get();market=self.keepa_market.get();niche=self.keepa_niche.get()
-        if not key.strip() or not 2<=len(niche.strip())<=150:raise ValueError("Enter Keepa key and niche (2–150 characters).")
-        markets=list(KEEPA_MARKETS) if market=="All supported" else [market]
-        if not messagebox.askyesno("Metered research",f"Search {len(markets)} marketplace(s), consuming approximately {10*len(markets)} Keepa base tokens (refresh charges may apply)?"):return
+    def build_settings(self):
+        f=self.settings_tab
+        self.note(f,"Set your pen name and output folder once. No external research service or API key is needed for offline projects.")
+        self.vars["author"].set(self.store.setting("flow_author",""))
+        self.vars["output"].set(self.store.setting("flow_output",str(HOME/"books")))
+        self.endpoint.set(self.store.setting("flow_endpoint","https://api.openai.com/v1"))
+        self.model.set(self.store.setting("flow_model",""))
+        for label,key in [("Author / pen name","author"),("Output folder","output")]:
+            row=self.bar(f);ttk.Label(row,text=label,width=20).pack(side="left")
+            ttk.Entry(row,textvariable=self.vars[key]).pack(side="left",fill="x",expand=True,padx=8)
+            if key=="output":self.button(row,"Browse",self.choose_output)
+        row=self.bar(f);self.button(row,"Save settings",self.save_flow_settings)
+        ttk.Separator(f).pack(fill="x",pady=14)
+        self.note(f,"Optional: use a configured AI provider for idea generation and original text content. API keys stay in memory. Requests may incur charges.")
+        self.use_ai=tk.BooleanVar(value=False)
+        ttk.Checkbutton(f,text="Use AI provider instead of offline ideas and text",variable=self.use_ai).pack(anchor="w")
+        for label,var,show in [("API base",self.endpoint,""),("Model",self.model,""),("API key",self.key,"*")]:
+            row=self.bar(f);ttk.Label(row,text=label,width=20).pack(side="left")
+            ttk.Entry(row,textvariable=var,show=show).pack(side="left",fill="x",expand=True,padx=8)
+        row=self.bar(f);self.button(row,"Save settings",self.save_flow_settings)
+        ttk.Separator(f).pack(fill="x",pady=14)
+        self.note(f,"Advanced tools are optional. The standard Idea Generator and Full Project workflow needs none of these.")
+        row=self.bar(f);self.button(row,"Open advanced Book Studio",self.show_advanced)
+        self.button(row,"Local AI setup",self.local_setup)
+    def show_advanced(self):
+        self.tabs.add(self.studio,text="Advanced Book Studio");self.tabs.select(self.studio)
+    def save_flow_settings(self):
+        from zerokdp.books import clean_text
+        author=clean_text(self.vars["author"].get(),"Author / pen name",70)
+        output=self.vars["output"].get().strip()
+        if not output:raise ValueError("Choose an output folder.")
+        self.store.save_setting("flow_author",author);self.store.save_setting("flow_output",output)
+        self.store.save_setting("flow_endpoint",self.endpoint.get());self.store.save_setting("flow_model",self.model.get())
+        self.status.set("Settings saved")
+    def flow_config(self):
+        if not self.use_ai.get():return None
+        if not self.model.get().strip():raise ValueError("Configure an AI model in Settings or turn off AI mode.")
+        return (self.endpoint.get(),self.model.get(),self.key.get())
+    def build_ideas(self):
+        f=self.idea_tab
+        ttk.Label(f,text="Find your next book idea",font=("Segoe UI",17,"bold")).pack(anchor="w",pady=(5,8))
+        self.note(f,"Choose a theme or leave it blank for a mix of original concepts. These are creative suggestions, not verified bestseller or sales data.")
+        self.idea_niche=tk.StringVar();self.idea_count=tk.StringVar(value="12");self.idea_kind=tk.StringVar(value="Any");self.recycle=tk.BooleanVar(value=False)
+        row=self.bar(f);ttk.Label(row,text="Theme").pack(side="left",padx=4)
+        ttk.Combobox(row,textvariable=self.idea_niche,values=("",*BANKS),width=25).pack(side="left",fill="x",expand=True,padx=4)
+        ttk.Label(row,text="Book type").pack(side="left")
+        ttk.Combobox(row,textvariable=self.idea_kind,values=("Any",*KINDS),state="readonly",width=18).pack(side="left",padx=4)
+        ttk.Label(row,text="Ideas").pack(side="left");ttk.Spinbox(row,from_=3,to=30,textvariable=self.idea_count,width=5).pack(side="left",padx=4)
+        row=self.bar(f);self.button(row,"Generate Ideas",self.generate_ideas)
+        ttk.Checkbutton(row,text="Allow previous ideas",variable=self.recycle).pack(side="left",padx=10)
+        self.idea_rows=self.store.setting("flow_last_ideas",[])
+        self.it=self.table(f,("title","kind","niche","concept"))
+        for key,width in (("title",300),("kind",140),("niche",140),("concept",420)):self.it.column(key,width=width)
+        self.display_ideas(self.idea_rows)
+        row=self.bar(f);self.button(row,"Use selected idea",self.use_selected_idea)
+        self.button(row,"Start Full Project",self.start_selected_project)
+        self.note(f,"One click creates the interior, full-wrap cover, listing metadata and a validated project folder. Review before uploading to KDP.")
+    def display_ideas(self,rows):
+        self.idea_rows=rows;self.clear(self.it)
+        for i,item in enumerate(rows):self.it.insert("","end",iid=str(i),values=[item[k] for k in ("title","kind","niche","concept")])
+        if rows:self.it.selection_set("0")
+    def generate_ideas(self):
+        if self.busy:raise ValueError("Another task is running.")
+        theme=self.idea_niche.get();count=int(self.idea_count.get());kind=self.idea_kind.get()
+        history=self.store.setting("flow_idea_history",[])
+        recycle=self.recycle.get();config=self.flow_config()
+        def done(rows):
+            if not rows:
+                self.status.set("No new matching ideas. Broaden the theme or enable recycling.")
+                return
+            keys=list(dict.fromkeys(history+[idea_key(x) for x in rows]))[-10000:]
+            self.store.save_setting("flow_idea_history",keys);self.store.save_setting("flow_last_ideas",rows)
+            self.display_ideas(rows);self.status.set(f"{len(rows)} ideas ready" + (" — fewer distinct ideas available for this selection" if len(rows)<count else ""))
+        if config:
+            from zerokdp.project_flow import ai_ideas
+            self.background(lambda:ai_ideas(config,theme,count,kind,history,recycle),done)
+        else:done(ideas(theme,count,kind,history,recycle))
+    def selected_idea(self):
+        return dict(self.idea_rows[self.selected(self.it)])
+    def use_selected_idea(self):
+        idea=self.selected_idea();self.set_project(idea);self.tabs.select(self.project_tab)
+    def start_selected_project(self):
+        self.use_selected_idea();self.start_project()
+    def build_project(self):
+        f=self.project_tab
+        ttk.Label(f,text="One-click Full Project",font=("Segoe UI",17,"bold")).pack(anchor="w",pady=8)
+        self.note(f,"Select an idea or enter your own title and theme. ZeroKDP handles content, layout, cover, listing and validation automatically.")
+        self.project_title=tk.StringVar();self.project_niche=tk.StringVar();self.project_kind=tk.StringVar(value="Word search")
+        for label,var in [("Book title",self.project_title),("Theme",self.project_niche),("Book type",self.project_kind),("Author / pen name",self.vars["author"])]:
+            row=self.bar(f);ttk.Label(row,text=label,width=20).pack(side="left",padx=5)
+            if label=="Book type":widget=ttk.Combobox(row,textvariable=var,values=KINDS,state="readonly")
+            else:widget=ttk.Entry(row,textvariable=var)
+            widget.pack(side="left",fill="x",expand=True,padx=6,pady=3)
+        self.project_info=tk.StringVar(value="Ready for a new project")
+        ttk.Label(f,textvariable=self.project_info,wraplength=800,padding=12).pack(anchor="w")
+        row=self.bar(f);self.button(row,"START FULL PROJECT",self.start_project)
+        self.button(row,"Open last project",self.open_last_project)
+        self.last_project=self.store.setting("flow_last_project","")
+        self.note(f,"Default: 8.5 x 11 paperback, 30 puzzles or illustrations (62 pages with answers or blank reverses), or 36 journal/logbook pages. Artwork for offline coloring books is geometric line art. KDP submission remains manual.")
+    def set_project(self,idea):
+        self.project_title.set(idea["title"]);self.project_niche.set(idea["niche"]);self.project_kind.set(idea["kind"])
+        self.project_info.set(idea["concept"])
+    def start_project(self):
+        if self.busy:raise ValueError("Another task is running.")
+        author=self.vars["author"].get().strip()
+        if not author:
+            author=simpledialog.askstring("First-time setup","Enter your author or pen name (saved for future projects):",parent=self)
+            if not author:return
+            self.vars["author"].set(author.strip())
+        self.save_flow_settings()
+        typ=self.project_kind.get();theme=self.project_niche.get().strip();title=self.project_title.get().strip()
+        if not title or not theme:raise ValueError("Enter the title and theme, or select an idea.")
+        idea={"title":title,"niche":theme,"kind":typ,"concept":DETAIL[typ][1]}
+        config=self.flow_config();output=self.vars["output"].get().strip()
         def done(result):
-            rows,tokens,error=result;self.display_research(rows)
-            self.status.set(f"{len(rows)} paperback references; tokens remaining: {tokens}")
-            if error:messagebox.showwarning("Partial research",error)
-        self.background(lambda:keepa_search_many(key,markets,niche,progress=lambda s:self.events.put(("progress",None,s))),done)
-    def export_research(self):
-        if not self.results:raise ValueError("Run or import research first.")
-        p=filedialog.asksaveasfilename(defaultextension=".csv",filetypes=[("CSV","*.csv")])
-        if not p:return
-        fields=("url","niche","market","asin","bsr","avg30","reviews","observed","price","currency","score","title","source")
-        with open(p,"w",encoding="utf-8-sig",newline="") as f:
-            w=csv.writer(f);w.writerow(fields)
-            for r in self.results:
-                vals=[r.get(k,"") for k in fields]
-                w.writerow(["'"+v if isinstance(v,str) and v.startswith(("=","+","-","@","\t","\r")) else v for v in vals])
-        self.status.set("Research evidence exported")
-    def winner(self):
-        r=self.results[self.selected(self.rt)]; self.ref.set(r["url"])
-        self.vars["niche"].set(r["niche"]); self.vars["title"].set(r["niche"]+" "+self.vars["kind"].get())
-        self.tabs.select(self.studio)
+            self.last_project=result["folder"];self.store.save_setting("flow_last_project",self.last_project)
+            self.project_info.set(f"Complete — {result['metadata']['pages']} pages. Saved to {self.last_project}")
+            self.refresh();self.qt.selection_set(str(result["id"]));self.qt.see(str(result["id"]));self.tabs.select(self.publish)
+            self.status.set("Full project generated, validated and ready for review.")
+        self.project_info.set("Creating your complete project...")
+        self.background(lambda:full_project(idea,author,output,self.store,lambda s:self.events.put(("progress",None,s)),config),done)
+    def open_last_project(self):
+        f=Path(self.last_project)
+        if not self.last_project or not f.is_dir():raise ValueError("No completed project folder found.")
+        if os.name=="nt":os.startfile(str(f))
+        else:webbrowser.open(f.as_uri())
     def build_studio(self):
         f=self.studio; self.vars={}
         form=ttk.Frame(f); form.pack(fill="x")
@@ -267,60 +344,10 @@ class App(tk.Tk):
             if error:messagebox.showerror("Production stopped",f"{len(completed)} completed. {error}")
             else:messagebox.showinfo("Complete",f"{len(completed)} packages ready for review.")
         self.background(work,done)
-    def build_automation(self):
-        f=self.automation
-        self.note(f,"Generate multiple independently prepared books from a versioned JSON plan. No KDP account activity occurs; completed books enter the review queue.")
-        row=self.bar(f); self.button(row,"Save plan template",self.plan_template); self.button(row,"Build AI plan",self.ai_plan); self.button(row,"Load and preflight plan",self.plan_load); self.button(row,"Start full production",self.plan_run)
-        self.plan=[]; self.plan_path=None
-        self.plan_tree=self.table(f,("title","niche","kind","trim","count"))
-        self.note(f,"Output folder is set in Book Studio. Existing title conflicts are skipped; inspect existing packages before rerunning. Stop-on-error preserves previously completed packages.")
-    def ai_plan(self):
-        if self.busy:raise ValueError("Another task is running.")
-        win=tk.Toplevel(self);win.title("Build original multi-niche plan");win.geometry("620x430")
-        self.note(win,"Enter one niche per line, maximum 10. Uses the author, book type, trim, count and AI API settings from Book Studio. You must inspect and approve the plan before production.")
-        t=tk.Text(win,height=12,wrap="word");t.pack(fill="both",expand=True,padx=8,pady=5)
-        if self.vars["niche"].get().strip():t.insert("1.0",self.vars["niche"].get().strip())
-        def start():
-            niches=t.get("1.0","end").splitlines()
-            args=(niches,self.vars["author"].get(),self.vars["kind"].get(),self.vars["trim"].get(),int(self.vars["count"].get()),self.endpoint.get(),self.model.get(),self.key.get())
-            if not args[6].strip():raise ValueError("Set an AI model in Book Studio first.")
-            if not messagebox.askyesno("AI API requests","Send these niches to your selected AI API? Requests may incur charges.",parent=win):return
-            destination=filedialog.asksaveasfilename(parent=win,defaultextension=".json",filetypes=[("JSON","*.json")])
-            if not destination:return
-            win.destroy()
-            def done(plan):
-                Path(destination).write_text(json.dumps(plan,indent=2),encoding="utf-8")
-                self.plan_path=destination;self.plan=load_plan(destination);self.clear(self.plan_tree)
-                for i,b in enumerate(self.plan):self.plan_tree.insert("","end",iid=str(i),values=[b[k] for k in ("title","niche","kind","trim","count")])
-                self.status.set("AI plan saved; review JSON before starting production.")
-                messagebox.showinfo("Plan ready",f"Review title, description, prompts, keywords, rights and disclosure in:\n{destination}")
-            self.background(lambda:build_ai_plan(*args,progress=lambda s:self.events.put(("progress",None,s))),done)
-        self.button(self.bar(win),"Generate reviewable plan",start)
-    def plan_template(self):
-        p=filedialog.asksaveasfilename(defaultextension=".json",filetypes=[("JSON","*.json")])
-        if p:Path(p).write_text(json.dumps(example(),indent=2),encoding="utf-8")
-    def plan_load(self):
-        p=filedialog.askopenfilename(filetypes=[("JSON","*.json")])
-        if not p:return
-        plan=load_plan(p); self.plan=plan; self.plan_path=p; self.clear(self.plan_tree)
-        for i,b in enumerate(plan):self.plan_tree.insert("","end",iid=str(i),values=[b[k] for k in ("title","niche","kind","trim","count")])
-        self.status.set(f"Preflight passed for {len(plan)} books")
-    def plan_run(self):
-        if not self.plan:raise ValueError("Load a production plan first.")
-        plan=load_plan(self.plan_path); output=self.vars["output"].get().strip()
-        if not output:raise ValueError("Select output folder in Book Studio.")
-        if not messagebox.askyesno("Start production",f"Generate {len(plan)} prepared book packages for manual review?"):return
-        def done(result):
-            self.refresh(); self.tabs.select(self.publish)
-            summary=f"{len(result['completed'])} generated; {len(result['skipped'])} skipped."
-            if result["error"]:messagebox.showerror("Production stopped",summary+" "+result["error"])
-            else:messagebox.showinfo("Production complete",summary)
-            self.status.set(summary)
-        self.background(lambda:execute_plan(plan,output,self.store,lambda s:self.events.put(("progress",None,s))),done)
     def build_publish(self):
         f=self.publish; self.note(f,"Review all PDFs, rights, metadata and AI disclosures. Final upload, preview and publishing happen manually in KDP.")
         row=self.bar(f)
-        for label,fn in [("Refresh",self.refresh),("Open package",self.open_package),("Copy listing",self.copy_listing),("Copy fields",self.copy_fields),("Approve",self.approve),("KDP assistant",self.publish_assistant),("Open KDP",self.open_kdp),("Record draft",self.record_draft),("Record submitted",self.record)]:self.button(row,label,fn)
+        for label,fn in [("Refresh",self.refresh),("Open project folder",self.open_package),("Review & approve",self.approve),("KDP assistant",self.publish_assistant),("Mark submitted",self.record)]:self.button(row,label,fn)
         self.qt=self.table(f,("title","state","created","folder")); self.quota=ttk.Label(f,text=""); self.quota.pack(anchor="w"); self.refresh()
         self.note(f,"Queue records are local only. Check current account-wide limits and ISBN/category requirements in KDP.")
         self.button(self.bar(f),"Official requirements",lambda:webbrowser.open("https://kdp.amazon.com/en_US/help/topic/G201857950"))
@@ -480,12 +507,13 @@ class App(tk.Tk):
 if __name__=="__main__":
     if len(sys.argv)==3 and sys.argv[1]=="--smoke-test":
         app=App(); app.withdraw(); app.update_idletasks()
-        expected=("Research / Winner","Book Studio","Full Automation","Publishing Queue","Royalty Analytics")
-        if tuple(app.tabs.tab(t,"text") for t in app.tabs.tabs())!=expected:raise RuntimeError("Missing desktop tabs")
+        expected=("Idea Generator","Full Project","Projects","Royalties","Settings")
+        if tuple(app.tabs.tab(t,"text") for t in app.tabs.tabs() if app.tabs.tab(t,"state")!="hidden")!=expected:raise RuntimeError("Missing desktop tabs")
         app.destroy()
         with tempfile.TemporaryDirectory() as d:
-            folder,_=generate(dict(title="Packaged Smoke Test",author="Test",niche="Maze",kind="Maze activity",trim="6 x 9",count=11,seed=9,ai={"text":"no","images":"no","translations":"no"}),d)
-            validate_package(folder)
+            sample=ideas("Gardening",3,"Any",recycle=True)[0]
+            result=full_project(sample,"Test Author",d,Store(Path(d)/"catalog.sqlite3"))
+            validate_package(result["folder"])
         Path(sys.argv[2]).write_text("OK",encoding="utf-8")
     else:
         App().mainloop()
