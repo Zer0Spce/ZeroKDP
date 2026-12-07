@@ -104,16 +104,12 @@ class App(tk.Tk):
             if key=="output":self.button(row,"Browse",self.choose_output)
         row=self.bar(f);self.button(row,"Save settings",self.save_flow_settings)
         ttk.Separator(f).pack(fill="x",pady=14)
-        self.note(f,"Normal browser mode opens regular Edge and prepares a prompt. Paste and send it yourself, then copy the answer back. Automated browser mode is optional; verification must be completed manually.")
-        self.flow_mode=tk.StringVar(value="ChatGPT (normal browser)")
+        self.note(f,"Playwright automatically sends prompts and retrieves responses. If ChatGPT requests human verification, complete it in the dedicated Edge window; generation resumes automatically.")
+        self.flow_mode=tk.StringVar(value="ChatGPT browser")
         row=self.bar(f);ttk.Label(row,text="Generation mode",width=20).pack(side="left")
-        ttk.Combobox(row,textvariable=self.flow_mode,values=("ChatGPT (normal browser)","ChatGPT browser","Offline","AI API"),state="readonly",width=23).pack(side="left")
+        ttk.Combobox(row,textvariable=self.flow_mode,values=("ChatGPT browser","Offline","ChatGPT (normal browser)"),state="readonly",width=23).pack(side="left")
         self.button(row,"Open ChatGPT / Sign in",self.open_chatgpt)
-        self.note(f,"The API fields below are only used in optional AI API mode. API keys stay in memory.")
-        for label,var,show in [("API base",self.endpoint,""),("Model",self.model,""),("API key",self.key,"*")]:
-            row=self.bar(f);ttk.Label(row,text=label,width=20).pack(side="left")
-            ttk.Entry(row,textvariable=var,show=show).pack(side="left",fill="x",expand=True,padx=8)
-        row=self.bar(f);self.button(row,"Save settings",self.save_flow_settings)
+        self.note(f,"No ChatGPT API key is required. Normal-browser copy/paste is an optional fallback only.")
         ttk.Separator(f).pack(fill="x",pady=14)
         self.note(f,"Advanced tools are optional. The standard Idea Generator and Full Project workflow needs none of these.")
         row=self.bar(f);self.button(row,"Open advanced Book Studio",self.show_advanced)
@@ -161,12 +157,11 @@ class App(tk.Tk):
         if self.flow_mode.get()=="Offline":return None
         if self.flow_mode.get()=="ChatGPT (normal browser)":return ("chatgpt-assisted","","")
         if self.flow_mode.get()=="ChatGPT browser":return ("chatgpt-browser","","")
-        if not self.model.get().strip():raise ValueError("Configure an AI model in Settings or choose ChatGPT browser mode.")
-        return (self.endpoint.get(),self.model.get(),self.key.get())
+        raise ValueError("Choose ChatGPT browser or an available fallback.")
     def build_ideas(self):
         f=self.idea_tab
         ttk.Label(f,text="Find your next book idea",font=("Segoe UI",17,"bold")).pack(anchor="w",pady=(5,8))
-        self.note(f,"ChatGPT generates original book ideas. Choose a theme or leave it blank for a mix of concepts. These are creative suggestions, not verified sales data.")
+        self.note(f,"ChatGPT generates ideas automatically through Playwright. Choose a theme or leave it blank. Ideas are creative suggestions, not verified sales data.")
         self.idea_niche=tk.StringVar();self.idea_count=tk.StringVar(value="12");self.idea_kind=tk.StringVar(value="Any");self.recycle=tk.BooleanVar(value=False)
         row=self.bar(f);ttk.Label(row,text="Theme").pack(side="left",padx=4)
         ttk.Combobox(row,textvariable=self.idea_niche,values=("",*BANKS),width=25).pack(side="left",fill="x",expand=True,padx=4)
@@ -249,7 +244,7 @@ class App(tk.Tk):
             self.refresh();self.qt.selection_set(str(result["id"]));self.qt.see(str(result["id"]));self.tabs.select(self.publish)
             self.status.set("Full project generated, validated and ready for review.")
         self.project_info.set("Creating your complete project...")
-        provider=content_provider if config and config[0]=="chatgpt-browser" else None
+        provider=(lambda e,m,k,n,t:content_provider(e,m,k,n,t,progress=lambda s:self.events.put(("progress",None,s)))) if config and config[0]=="chatgpt-browser" else None
         if config and config[0]=="chatgpt-assisted" and typ!="Coloring book":
             data=validate_content(self.assisted_json(content_prompt(theme,typ)))
             provider=lambda *_:data
@@ -567,7 +562,7 @@ def smoke_test(marker):
         app=App();app.withdraw();app.update_idletasks()
         expected=("Idea Generator","Full Project","Projects","Royalties","Settings")
         if tuple(app.tabs.tab(t,"text") for t in app.tabs.tabs() if app.tabs.tab(t,"state")!="hidden")!=expected:raise RuntimeError("Missing desktop tabs")
-        if app.flow_mode.get()!="ChatGPT (normal browser)":raise RuntimeError("Unexpected default generation mode")
+        if app.flow_mode.get()!="ChatGPT browser":raise RuntimeError("Unexpected default generation mode")
         app.destroy()
         stage("Starting packaged Playwright driver")
         from playwright.sync_api import sync_playwright
