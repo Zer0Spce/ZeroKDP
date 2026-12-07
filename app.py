@@ -8,7 +8,6 @@ from zerokdp.books import KINDS, FORMATS, COVER_STYLES, generate, validate_packa
 from zerokdp.research import reference, royalty
 from zerokdp.analytics import FIELDS, read_report, read_kdp_paperback, totals
 from zerokdp.store import Store
-from zerokdp.ai import suggest
 from zerokdp.comfy import load_workflow,generate_images
 from zerokdp.project_flow import BANKS, ideas, idea_key, full_project, DETAIL
 from zerokdp.chatgpt_browser import open_login, open_normal_chatgpt, tagged_json, content_prompt, validate_content, content_provider
@@ -96,8 +95,6 @@ class App(tk.Tk):
         self.note(f,"Set your pen name and output folder once. ChatGPT browser mode needs no API key. Sign in to your ChatGPT account manually once.")
         self.vars["author"].set(self.store.setting("flow_author",""))
         self.vars["output"].set(self.store.setting("flow_output",str(HOME/"books")))
-        self.endpoint.set(self.store.setting("flow_endpoint","https://api.openai.com/v1"))
-        self.model.set(self.store.setting("flow_model",""))
         for label,key in [("Author / pen name","author"),("Output folder","output")]:
             row=self.bar(f);ttk.Label(row,text=label,width=20).pack(side="left")
             ttk.Entry(row,textvariable=self.vars[key]).pack(side="left",fill="x",expand=True,padx=8)
@@ -151,7 +148,6 @@ class App(tk.Tk):
         output=self.vars["output"].get().strip()
         if not output:raise ValueError("Choose an output folder.")
         self.store.save_setting("flow_author",author);self.store.save_setting("flow_output",output)
-        self.store.save_setting("flow_endpoint",self.endpoint.get());self.store.save_setting("flow_model",self.model.get())
         self.status.set("Settings saved")
     def flow_config(self):
         if self.flow_mode.get()=="Offline":return None
@@ -284,11 +280,7 @@ class App(tk.Tk):
             self.ai[k]=tk.StringVar(value="select")
             ttk.Label(row,text=k.title()).pack(side="left",padx=5)
             ttk.Combobox(row,textvariable=self.ai[k],values=("select","yes","no"),state="readonly",width=8).pack(side="left")
-        row=ttk.LabelFrame(f,text="Optional AI text suggestions — key is not stored"); row.pack(fill="x",pady=4)
-        self.endpoint=tk.StringVar(value="https://api.openai.com/v1"); self.model=tk.StringVar(); self.key=tk.StringVar()
-        for label,var,show in [("API base",self.endpoint,""),("Model",self.model,""),("Key",self.key,"*")]:
-            ttk.Label(row,text=label).pack(side="left",padx=3)
-            ttk.Entry(row,textvariable=var,show=show,width=16).pack(side="left",expand=True,fill="x")
+        row=ttk.LabelFrame(f,text="ChatGPT text suggestions (Playwright)");row.pack(fill="x",pady=4)
         self.button(row,"Suggest",self.ai_suggest)
         row=self.bar(f); self.button(row,"Generate + validate + queue",self.produce)
         ttk.Label(row,text="Paperback • 24–150 pages • white paper / black ink • no interior bleed").pack(side="left",padx=5)
@@ -350,13 +342,13 @@ class App(tk.Tk):
     def set_content(self,s):
         self.content.delete("1.0","end"); self.content.insert("1.0",s)
     def ai_suggest(self):
-        args=(self.endpoint.get(),self.model.get(),self.key.get(),self.vars["niche"].get(),self.vars["kind"].get())
+        args=("chatgpt-browser","","",self.vars["niche"].get(),self.vars["kind"].get())
         def done(data):
             self.vars["title"].set(data["title"])
             self.desc.delete("1.0","end"); self.desc.insert("1.0",data["description"])
             self.set_content(" ".join(data["words"]) if args[-1]=="Word search" else "\n".join(data["prompts"]))
             self.ai["text"].set("yes"); self.status.set("Review AI suggestions before production.")
-        self.background(lambda:suggest(*args),done)
+        self.background(lambda:content_provider(*args,progress=lambda s:self.events.put(("progress",None,s))),done)
     def produce(self):
         raw={k:v.get() for k,v in self.vars.items()}
         batch=int(raw.pop("batch")); output=raw.pop("output")
