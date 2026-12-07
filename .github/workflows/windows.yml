@@ -6,6 +6,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   windows:
     runs-on: windows-latest
@@ -27,6 +30,15 @@ jobs:
         shell: pwsh
         run: |
           if (!(Test-Path dist/ZeroKDP.exe)) { throw "Missing executable" }
+      - name: Launch packaged application and generate test PDF
+        shell: pwsh
+        run: |
+          $env:ZEROKDP_HOME = Join-Path $env:RUNNER_TEMP "ZeroKDP-smoke"
+          $marker = Join-Path $env:RUNNER_TEMP "zerokdp-smoke-result.txt"
+          Remove-Item $marker -ErrorAction SilentlyContinue
+          $proc = Start-Process -FilePath (Resolve-Path dist/ZeroKDP.exe) -ArgumentList @("--smoke-test", ('"' + $marker + '"')) -PassThru
+          if (!$proc.WaitForExit(120000)) { $proc.Kill(); throw "Packaged application smoke test timed out" }
+          if ($proc.ExitCode -ne 0 -or !(Test-Path $marker) -or (Get-Content $marker -Raw) -ne "OK") { throw "Packaged application failed smoke test" }
       - uses: actions/upload-artifact@v4
         with:
           name: ZeroKDP-Windows-Portable
