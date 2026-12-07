@@ -1,0 +1,82 @@
+import tempfile,unittest,json
+from random import Random
+from pathlib import Path
+from zerokdp.puzzles import word_search,occurrences,sudoku,sudoku_solutions,maze
+from zerokdp.books import generate,validate_package
+from zerokdp.store import Store
+from zerokdp.research import reference,royalty,rank_csv
+from zerokdp.analytics import read_report,totals
+from datetime import date
+
+WORDS="forest river mountain ocean valley waterfall canyon meadow woodland shore island sunset sunrise glacier desert prairie lake stream nature trail summit ridge moss fern cedar maple oak pine willow birch spruce stone pebble cloud thunder rain snow frost breeze mist".split()
+def spec(kind):
+    return dict(title="Forest Activity Book",author="Example Author",niche="Forest",kind=kind,trim="6 x 9",count=11,seed=7,words=WORDS,prompts=["Date","Notes"],ai={"text":"no","images":"no","translations":"no"})
+
+class Engines(unittest.TestCase):
+    def test_word_search(self):
+        grid,paths=word_search([w.upper() for w in WORDS[:10]],Random(7))
+        for w,path in paths.items():self.assertEqual(occurrences(grid,w),{min(path,path[::-1])})
+    def test_sudoku(self):
+        grid,answer=sudoku(Random(12))
+        self.assertEqual(sudoku_solutions(grid),1)
+        self.assertEqual(sudoku_solutions(answer),1)
+        self.assertEqual(sum(bool(v) for row in grid for v in row),40)
+        for r in range(9):
+            for c in range(9):
+                if grid[r][c]:self.assertEqual(grid[r][c],answer[r][c])
+    def test_maze(self):
+        passages,path=maze(Random(5),14)
+        self.assertEqual(len(passages),195)
+        self.assertEqual(path[0],(0,0));self.assertEqual(path[-1],(13,13))
+        self.assertTrue(all(frozenset((a,b)) in passages for a,b in zip(path,path[1:])))
+    def test_research(self):
+        self.assertEqual(reference("https://www.amazon.co.uk/dp/B012345678?tag=abc")[2],"https://www.amazon.co.uk/dp/B012345678")
+        with self.assertRaises(ValueError):reference("https://amazon.com.evil.test/dp/B012345678")
+        self.assertEqual(str(royalty("9.99","3","0.6")),"2.99")
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"research.csv";p.write_text("url,niche,bsr,reviews,observed,price,currency\nhttps://www.amazon.com/dp/B012345678,Forest,1000,10,"+date.today().isoformat()+",9.99,USD\n")
+            self.assertEqual(len(rank_csv(p)),1)
+    def test_analytics(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"report.csv";p.write_text("date,title,marketplace,currency,units,royalties,expenses\n2026-01-01,A,US,USD,2,6,1\n2026-01-01,A,UK,GBP,1,3,0\n")
+            self.assertEqual(len(totals(read_report(p))),2)
+            self.assertIn(("USD","USD",2,"6","1","5"),totals(read_report(p)))
+
+class Production(unittest.TestCase):
+    def test_all_generators(self):
+        from PIL import Image,ImageDraw
+        with tempfile.TemporaryDirectory() as d:
+            for kind in ("Word search","Sudoku","Maze activity","Guided journal","Logbook","Coloring book"):
+                raw=spec(kind)
+                if kind in ("Guided journal","Logbook"):raw["count"]=22
+                if kind=="Coloring book":
+                    raw["images"]=[]
+                    for i in range(11):
+                        p=Path(d)/f"art{i}.png"
+                        im=Image.new("L",(1600,2200),255)
+                        ImageDraw.Draw(im).rectangle((100+i*70,100,600+i*70,1300),outline=0,width=15)
+                        im.save(p);raw["images"].append(str(p))
+                folder,m=generate(raw,d)
+                self.assertEqual(m["pages"],24)
+                self.assertEqual(validate_package(folder)["title"],raw["title"])
+    def test_queue(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder,m=generate(spec("Maze activity"),d);store=Store(Path(d)/"db.sqlite3")
+            i=store.add(folder)
+            with self.assertRaises(ValueError):store.ready(i)
+            store.approve(i);self.assertEqual(store.ready(i),folder.resolve())
+            p=folder/"listing.json";m["description"]="Changed";p.write_text(json.dumps(m))
+            with self.assertRaises(ValueError):store.ready(i)
+            store.approve(i);store.submitted(i)
+            with self.assertRaises(ValueError):store.submitted(i)
+            with self.assertRaises(ValueError):store.add(folder)
+            with (folder/"cover.pdf").open("ab") as f:f.write(b"changed")
+            with self.assertRaises(ValueError):validate_package(folder)
+    def test_validation(self):
+        with tempfile.TemporaryDirectory() as d:
+            raw=spec("Word search");raw["count"]=1
+            with self.assertRaises(ValueError):generate(raw,d)
+            raw=spec("Word search");raw["ai"]["text"]="select"
+            with self.assertRaises(ValueError):generate(raw,d)
+
+if __name__=="__main__":unittest.main()
