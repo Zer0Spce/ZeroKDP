@@ -46,3 +46,36 @@ def totals(rows, group="currency"):
         key=(row["currency"],row["date"][:7] if group=="month" else row[group])
         val=out[key]; val[0]+=row["units"]; val[1]+=Decimal(row["royalties"]); val[2]+=Decimal(row["expenses"])
     return [(c,g,n,str(r),str(e),str(r-e)) for (c,g),(n,r,e) in sorted(out.items())]
+
+
+def read_kdp_paperback(path, month):
+    """Import one prior-month paperback detail worksheet; do not include summary tabs."""
+    from openpyxl import load_workbook
+    import re
+    if not re.fullmatch(r"\d{4}-\d{2}",month): raise ValueError("Enter report month as YYYY-MM.")
+    day=date.fromisoformat(month+"-01").isoformat()
+    workbook=load_workbook(path,read_only=True,data_only=True)
+    def norm(v): return " ".join(str(v or "").strip().lower().split())
+    try:
+        sheets=[s for s in workbook.sheetnames if norm(s) in ("paperback royalty","paperback royalties")]
+        if len(sheets)!=1: raise ValueError("Expected one Paperback Royalty worksheet; use normalized template otherwise.")
+        rows=iter(workbook[sheets[0]].values); indices=None
+        aliases={"title":("title",),"marketplace":("marketplace",),"currency":("currency",),
+                 "units":("net units sold","net units"),"royalties":("royalty","royalties","royalty amount","total royalty","total earnings")}
+        for _ in range(25):
+            row=next(rows,None)
+            if row is None: break
+            headers=[norm(v) for v in row]
+            found={k:next((headers.index(a) for a in options if a in headers),None) for k,options in aliases.items()}
+            if all(i is not None for i in found.values()): indices=found; break
+        if indices is None: raise ValueError("Unrecognized report header; use normalized template.")
+        records=[]
+        for row in rows:
+            if not any(v is not None for v in row): continue
+            data={k:row[i] if i<len(row) else None for k,i in indices.items()}
+            # Do not count totals/subtotals alongside detail rows.
+            if norm(data["title"]) in ("","total","grand total","subtotal") or not data["marketplace"]: continue
+            data.update(date=day,expenses=0)
+            records.append(data)
+        return validate(records)
+    finally: workbook.close()
