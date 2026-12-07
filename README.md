@@ -3,7 +3,7 @@
 ## Quick start
 
 1. Download the **ZeroKDP-Windows-Portable** artifact from a successful Windows Check run, unzip and launch ZeroKDP.exe.
-2. Open **Idea Generator**. On first use, click **Open ChatGPT / Sign in**, sign in manually in ZeroKDP's dedicated Edge window, then close that window. Leave Theme blank for mixed ideas, or choose a theme and type, and click **Generate Ideas**. ChatGPT is the default provider; no API key is required.
+2. Open **Idea Generator**. On first use, click **Open ChatGPT / Sign in**, sign in manually in ZeroKDP's dedicated Edge window, leave that window open. The same dedicated browser session is reused. If upgrading from RC3 with its old non-debug sign-in window still running, close only that window once before reopening ChatGPT from ZeroKDP. Leave Theme blank for mixed ideas, or choose a theme and type, and click **Generate Ideas**. ChatGPT is the default provider; no API key is required.
 3. Select an idea and click **Start Full Project**. Enter your pen name the first time; it is saved locally. ZeroKDP generates the book interior, cover, listing metadata and project folder, validates the package, and records it in Projects.
 4. Inspect the files, review and approve, then use the KDP assistant to publish manually.
 
@@ -37,6 +37,6 @@ Windows Check runs the tests, builds the portable EXE and launches it to verify 
 
 ## Limitations
 
-KDP upload, final Previewer review, publishing, and report downloads remain manual. No officially documented KDP publishing API was verified. Live ChatGPT browser operation, optional API providers and local GPU workflows require testing on the user's machine. ChatGPT uses an isolated Edge profile, request-tagged JSON capture and normal manual sign-in; no login or verification bypass is implemented. If the site's controls change, browser integration may require updates. Microsoft Edge must already be installed. Generated content, layouts, metadata and rights require review. PDF checks do not guarantee Amazon acceptance. This is a release candidate.
+KDP upload, final Previewer review, publishing, and report downloads remain manual. No officially documented KDP publishing API was verified. Live ChatGPT browser operation, optional API providers and local GPU workflows require testing on the user's machine. ChatGPT uses an isolated Edge profile, request-tagged JSON capture, loopback browser attachment, live composer detection and manual sign-in; no login or verification bypass is implemented. If the site's controls change, browser integration may require updates. Microsoft Edge must already be installed. Generated content, layouts, metadata and rights require review. PDF checks do not guarantee Amazon acceptance. This is a release candidate.
 
 Official KDP requirements: https://kdp.amazon.com/en_US/help/topic/G201857950
