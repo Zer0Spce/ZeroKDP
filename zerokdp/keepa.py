@@ -19,7 +19,8 @@ def parse_products(payload,market,niche,now=None):
         if not isinstance(p,dict) or p.get("domainId")!=domain:continue
         asin=p.get("asin","")
         if not isinstance(asin,str) or not re.fullmatch(r"[A-Z0-9]{10}",asin) or asin in seen:continue
-        if "paperback" not in str(p.get("binding","")).casefold():continue
+        binding=str(p.get("binding","")).casefold()
+        if not any(term in binding for term in ("paperback","taschenbuch","broschiert","broché","broche","copertina flessibile","tapa blanda","ペーパーバック","brochura","capa comum","capa mole")):continue
         title=p.get("title")
         if not isinstance(title,str) or not title.strip():continue
         stats=p.get("stats") or {};cur=stats.get("current") or [];avg=stats.get("avg30") or []
@@ -61,3 +62,21 @@ def search(key,market,niche):
     except (URLError,TimeoutError,OSError):raise ValueError("Keepa request failed; check connectivity.") from None
     if not isinstance(payload,dict) or payload.get("error"):raise ValueError("Keepa returned an error.")
     return parse_products(payload,market,niche),payload.get("tokensLeft")
+
+
+def search_many(key,markets,niche,progress=lambda s:None,provider=None):
+    """Metered sequential searches, retaining successful markets on failure."""
+    provider=provider or search
+    markets=list(dict.fromkeys(markets))
+    if not markets or any(m not in MARKETS for m in markets):raise ValueError("Choose supported marketplaces.")
+    rows=[];tokens=None
+    for i,market in enumerate(markets):
+        if isinstance(tokens,int) and tokens<10:
+            return rows,tokens,"Stopped before "+market+": fewer than 10 tokens reported."
+        progress(f"Researching {i+1}/{len(markets)}: {market}")
+        try:
+            batch,tokens=provider(key,market,niche)
+        except Exception as exc:
+            return rows,tokens,f"Stopped at {market}: {exc}"
+        rows.extend(batch)
+    return rows,tokens,None
