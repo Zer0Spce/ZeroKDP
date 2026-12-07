@@ -263,4 +263,25 @@ class OneClickFlow(unittest.TestCase):
             self.assertEqual(result["metadata"]["ai"]["text"],"yes")
             self.assertEqual(result["metadata"]["title"],"Forest Leisure Puzzles")
 
+class ChatGPTBrowser(unittest.TestCase):
+    def test_tagged_json(self):
+        from zerokdp.chatgpt_browser import tagged_json
+        raw='old {"zerokdp_request_id":"old","ideas":[]}\n'+'json\n{"zerokdp_request_id":"new","ideas":[{"title":"A"}]}\nCopy'
+        self.assertEqual(tagged_json(raw,"new")["ideas"],[{"title":"A"}])
+        self.assertIsNone(tagged_json(raw,"missing"))
+        self.assertIsNone(tagged_json('{"zerokdp_request_id":"new","ideas":[',"new"))
+    def test_browser_provider_bridge(self):
+        from unittest.mock import patch
+        from zerokdp.chatgpt_browser import idea_provider,content_provider
+        from zerokdp.project_flow import ai_ideas
+        value={"zerokdp_request_id":"mock","ideas":[{"title":"Garden Puzzles","niche":"Garden","kind":"Word search","concept":"Themed word grids"}]}
+        with patch("zerokdp.chatgpt_browser.request_json",return_value=value) as req:
+            result=ai_ideas(("chatgpt-browser","",""),"Garden",3,"Word search",provider=idea_provider)
+            self.assertEqual(len(result),1)
+            self.assertIn("Garden",req.call_args.args[0])
+        with patch("zerokdp.chatgpt_browser.request_json",return_value={"title":"Book","description":"Puzzles","words":WORDS,"prompts":[]}):
+            self.assertEqual(content_provider("","","","Garden","Word search")["words"],WORDS)
+        with patch("zerokdp.chatgpt_browser.request_json",return_value={"title":"Book"}):
+            with self.assertRaises(ValueError):content_provider("","","","Garden","Word search")
+
 if __name__=="__main__":unittest.main()
