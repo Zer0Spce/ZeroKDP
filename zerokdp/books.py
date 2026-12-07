@@ -325,14 +325,38 @@ def generate(raw, output, progress=lambda s:None):
 def validate_package(folder):
     folder=Path(folder)
     m=json.loads((folder/"listing.json").read_text(encoding="utf-8"))
+    if m.get("trim") not in FORMATS:raise ValueError("Invalid trim.")
     w,h=FORMATS[m["trim"]]; pages=m["pages"]
-    if not isinstance(pages,int) or not 24<=pages<=150 or pages%2: raise ValueError("Expected 24–150 even interior pages.")
+    if type(pages)!=int or not 24<=pages<=150 or pages%2: raise ValueError("Expected 24–150 even interior pages.")
     for file,expected,count in [("interior.pdf",(w,h),pages),("cover.pdf",cover_dimensions(m["trim"],pages),1)]:
         if digest(folder/file)!=m["files"][file]: raise ValueError("File changed: "+file)
         reader=PdfReader(folder/file)
         if reader.is_encrypted or len(reader.pages)!=count: raise ValueError("Invalid PDF page count or encryption.")
         for page in reader.pages:
-            if abs(float(page.mediabox.width)-expected[0])>.03 or abs(float(page.mediabox.height)-expected[1])>.03:
-                raise ValueError("Incorrect PDF dimensions: "+file)
-    if not m["title"] or not m["author"] or not 1<=len(m["keywords"])<=7: raise ValueError("Invalid metadata.")
+            for box in (page.mediabox,page.cropbox):
+                if abs(float(box.width)-expected[0])>.03 or abs(float(box.height)-expected[1])>.03 or abs(float(box.left))>.03 or abs(float(box.bottom))>.03:
+                    raise ValueError("Incorrect PDF page boxes: "+file)
+            if int(page.get("/Rotate",0))%360 or page.get("/Annots"):
+                raise ValueError("Unexpected rotation or annotations: "+file)
+            resources=page.get("/Resources")
+            if resources:
+                fonts=resources.get_object().get("/Font")
+                if fonts:
+                    for item in fonts.get_object().values():
+                        font=item.get_object()
+                        descriptor=font.get("/FontDescriptor")
+                        if font.get("/Subtype")=="/Type0":
+                            for descendant in font.get("/DescendantFonts",[]):
+                                d=descendant.get_object().get("/FontDescriptor")
+                                if not d or not any(k in d.get_object() for k in ("/FontFile","/FontFile2","/FontFile3")):
+                                    raise ValueError("Unembedded descendant font: "+file)
+                        elif not descriptor or not any(k in descriptor.get_object() for k in ("/FontFile","/FontFile2","/FontFile3")):
+                            raise ValueError("Unembedded font: "+file)
+    clean_text(m.get("title",""),"Title",100);clean_text(m.get("author",""),"Author",70)
+    keywords=m.get("keywords")
+    if not isinstance(keywords,list) or not 1<=len(keywords)<=7 or len({k.casefold() for k in keywords})!=len(keywords):
+        raise ValueError("Invalid keywords.")
+    for keyword in keywords:clean_text(keyword,"Keyword",50)
+    if not isinstance(m.get("ai"),dict) or not all(m["ai"].get(k) in ("yes","no") for k in ("text","images","translations")):
+        raise ValueError("Invalid AI disclosures.")
     return m
