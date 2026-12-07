@@ -11,6 +11,7 @@ from zerokdp.store import Store
 from zerokdp.ai import suggest
 from zerokdp.comfy import load_workflow,generate_images
 from zerokdp.keepa import MARKETS as KEEPA_MARKETS, search as keepa_search
+from zerokdp.model_setup import diagnose,install_model,model_destination
 
 HOME=Path(os.environ.get("ZEROKDP_HOME") or (Path(os.getenv("LOCALAPPDATA",str(Path.home()/".local/share")))/"ZeroKDP"))
 WORDS="forest river mountain ocean valley waterfall canyon meadow woodland shore island sunset sunrise glacier desert prairie lake stream nature trail summit ridge moss fern cedar maple oak pine willow birch spruce stone pebble cloud thunder rain snow frost breeze mist"
@@ -144,7 +145,7 @@ class App(tk.Tk):
             widget.grid(row=r,column=col+1,sticky="ew",padx=4,pady=3)
         form.columnconfigure(1,weight=1); form.columnconfigure(3,weight=1)
         row=self.bar(f)
-        self.button(row,"Choose output",self.choose_output); self.button(row,"Select coloring images",self.choose_images); self.button(row,"Generate local artwork",self.local_artwork)
+        self.button(row,"Choose output",self.choose_output); self.button(row,"Select coloring images",self.choose_images); self.button(row,"Generate local artwork",self.local_artwork); self.button(row,"Local AI setup",self.local_setup)
         self.image_label=ttk.Label(row,text="No images"); self.image_label.pack(side="left")
         row=self.bar(f);ttk.Label(row,text="Cover theme").pack(side="left",padx=3)
         self.cover_style=tk.StringVar(value="Ocean");ttk.Combobox(row,textvariable=self.cover_style,values=tuple(COVER_STYLES),state="readonly",width=14).pack(side="left")
@@ -183,6 +184,30 @@ class App(tk.Tk):
     def choose_images(self):
         p=filedialog.askopenfilenames(filetypes=[("Images","*.png *.jpg *.jpeg")])
         if p:self.images=list(p); self.image_label.configure(text=f"{len(p)} images")
+    def local_setup(self):
+        win=tk.Toplevel(self);win.title("Local AI setup");win.geometry("690x480")
+        self.note(win,"Use an existing ComfyUI installation on this PC. Open the official installer if needed. ZeroKDP can download a public safetensors file after you verify its license, model type and publisher SHA-256.")
+        row=self.bar(win);self.button(row,"Official ComfyUI download",lambda:webbrowser.open("https://www.comfy.org/download"))
+        self.button(row,"Official portable builds",lambda:webbrowser.open("https://github.com/Comfy-Org/ComfyUI/releases"))
+        url=tk.StringVar(value="http://127.0.0.1:8188")
+        row=self.bar(win);ttk.Label(row,text="Local URL").pack(side="left");ttk.Entry(row,textvariable=url).pack(side="left",fill="x",expand=True,padx=6)
+        def check():
+            address=url.get()
+            self.background(lambda:diagnose(address),lambda devices:messagebox.showinfo("Local ComfyUI",json.dumps(devices,indent=2) if devices else "Connected; no device information reported."))
+        self.button(row,"Check GPU / connection",check)
+        model_url=tk.StringVar();checksum=tk.StringVar();folder=tk.StringVar()
+        for label,var in [("Publisher model HTTPS URL",model_url),("Publisher SHA-256",checksum),("Existing ComfyUI models subfolder",folder)]:
+            ttk.Label(win,text=label,padding=(6,4)).pack(anchor="w");ttk.Entry(win,textvariable=var).pack(fill="x",padx=6)
+        def choose():
+            p=filedialog.askdirectory(parent=win)
+            if p:folder.set(p)
+        def download():
+            args=(model_url.get().strip(),checksum.get().strip(),folder.get().strip())
+            destination=model_destination(args[0],args[2])
+            if not messagebox.askyesno("Model download",f"Install {destination.name} into:\n{destination.parent}\nConfirm the publisher checksum, license and compatibility. This may download multiple GB.",parent=win):return
+            self.background(lambda:install_model(*args,progress=lambda s:self.events.put(("progress",None,s))),lambda path:messagebox.showinfo("Installed",f"Verified model saved to:\n{path}\nRefresh or restart ComfyUI before use."))
+        row=self.bar(win);self.button(row,"Choose models folder",choose);self.button(row,"Download and verify model",download)
+        self.note(win,"No arbitrary scripts, pickle weights or custom nodes are installed. A model file alone does not guarantee a working workflow or compatibility with your GPU.")
     def local_artwork(self):
         if self.busy:raise ValueError("Another task is running.")
         if self.vars["kind"].get()!="Coloring book":raise ValueError("Select Coloring book.")
@@ -291,7 +316,7 @@ class App(tk.Tk):
     def build_publish(self):
         f=self.publish; self.note(f,"Review all PDFs, rights, metadata and AI disclosures. Final upload, preview and publishing happen manually in KDP.")
         row=self.bar(f)
-        for label,fn in [("Refresh",self.refresh),("Open package",self.open_package),("Copy listing",self.copy_listing),("Copy fields",self.copy_fields),("Approve",self.approve),("Open KDP",self.open_kdp),("Record draft",self.record_draft),("Record submitted",self.record)]:self.button(row,label,fn)
+        for label,fn in [("Refresh",self.refresh),("Open package",self.open_package),("Copy listing",self.copy_listing),("Copy fields",self.copy_fields),("Approve",self.approve),("KDP assistant",self.publish_assistant),("Open KDP",self.open_kdp),("Record draft",self.record_draft),("Record submitted",self.record)]:self.button(row,label,fn)
         self.qt=self.table(f,("title","state","created","folder")); self.quota=ttk.Label(f,text=""); self.quota.pack(anchor="w"); self.refresh()
         self.note(f,"Queue records are local only. Check current account-wide limits and ISBN/category requirements in KDP.")
         self.button(self.bar(f),"Official requirements",lambda:webbrowser.open("https://kdp.amazon.com/en_US/help/topic/G201857950"))
@@ -309,6 +334,24 @@ class App(tk.Tk):
         m=validate_package(self.folder())
         value="\n".join([f"Title: {m['title']}",f"Author: {m['author']}",f"Description: {m['description']}","Keywords:"]+m["keywords"]+[f"AI disclosure: {m['ai']}",f"Low content (verify): {m['low_content']}",f"Trim: {m['trim']}; pages: {m['pages']}; black ink / white paper; no bleed"])
         self.clipboard_clear(); self.clipboard_append(value); self.status.set("Listing copied")
+    def publish_assistant(self):
+        ident=self.selected(self.qt);folder=self.store.ready(ident);m=validate_package(folder)
+        win=tk.Toplevel(self);win.title("Guided KDP paperback setup");win.geometry("720x690")
+        self.note(win,"Only continue with an approved package. This helper copies values and opens KDP; it never enters credentials, operates your browser, accepts terms or publishes.")
+        items=[("Book title",m["title"]),("Author",m["author"]),("Description",m["description"])]
+        items.extend((f"Keyword {i}",v) for i,v in enumerate(m["keywords"],1))
+        items.extend([("Interior file",str(folder/"interior.pdf")),("Cover file",str(folder/"cover.pdf")),
+                      ("Print settings",f"{m['trim']} inches; black ink; white paper; no bleed; {m['pages']} pages"),
+                      ("AI disclosure","; ".join(f"{k}: {v}" for k,v in m["ai"].items()))])
+        for label,value in items:
+            row=self.bar(win);ttk.Label(row,text=label,width=15).pack(side="left")
+            ttk.Entry(row,textvariable=tk.StringVar(value=value),state="readonly").pack(side="left",fill="x",expand=True)
+            def copy(v=value):
+                self.store.ready(ident);self.clipboard_clear();self.clipboard_append(v);self.status.set("Field copied")
+            self.button(row,"Copy",copy)
+        self.note(win,"1. Create paperback draft. 2. Paste details and select correct categories, rights and ISBN. 3. Upload interior and cover using copied paths. 4. Verify AI disclosures and review Amazon Print Previewer. 5. Set price, verify royalty and manually submit.")
+        row=self.bar(win);self.button(row,"Open KDP Bookshelf",lambda:(self.store.ready(ident),webbrowser.open("https://kdp.amazon.com/")))
+        self.button(row,"KDP setup guide",lambda:webbrowser.open("https://kdp.amazon.com/en_US/help/topic/G73MVSZ5P69VVCN6"))
     def copy_fields(self):
         m=validate_package(self.folder()); win=tk.Toplevel(self); win.title("KDP listing fields")
         win.geometry("620x520")
