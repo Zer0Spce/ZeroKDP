@@ -6,7 +6,7 @@ from tkinter import ttk, filedialog, messagebox, simpledialog
 from zerokdp.books import KINDS, FORMATS, COVER_STYLES, generate, validate_package
 from zerokdp.research import reference, rank_csv, royalty
 from zerokdp.analytics import FIELDS, read_report, read_kdp_paperback, totals
-from zerokdp.automation import load_plan, execute_plan, example
+from zerokdp.automation import load_plan, execute_plan, example, build_ai_plan
 from zerokdp.store import Store
 from zerokdp.ai import suggest
 from zerokdp.comfy import load_workflow,generate_images
@@ -241,10 +241,32 @@ class App(tk.Tk):
     def build_automation(self):
         f=self.automation
         self.note(f,"Generate multiple independently prepared books from a versioned JSON plan. No KDP account activity occurs; completed books enter the review queue.")
-        row=self.bar(f); self.button(row,"Save plan template",self.plan_template); self.button(row,"Load and preflight plan",self.plan_load); self.button(row,"Start full production",self.plan_run)
+        row=self.bar(f); self.button(row,"Save plan template",self.plan_template); self.button(row,"Build AI plan",self.ai_plan); self.button(row,"Load and preflight plan",self.plan_load); self.button(row,"Start full production",self.plan_run)
         self.plan=[]; self.plan_path=None
         self.plan_tree=self.table(f,("title","niche","kind","trim","count"))
         self.note(f,"Output folder is set in Book Studio. Existing title conflicts are skipped; inspect existing packages before rerunning. Stop-on-error preserves previously completed packages.")
+    def ai_plan(self):
+        if self.busy:raise ValueError("Another task is running.")
+        win=tk.Toplevel(self);win.title("Build original multi-niche plan");win.geometry("620x430")
+        self.note(win,"Enter one niche per line, maximum 10. Uses the author, book type, trim, count and AI API settings from Book Studio. You must inspect and approve the plan before production.")
+        t=tk.Text(win,height=12,wrap="word");t.pack(fill="both",expand=True,padx=8,pady=5)
+        if self.vars["niche"].get().strip():t.insert("1.0",self.vars["niche"].get().strip())
+        def start():
+            niches=t.get("1.0","end").splitlines()
+            args=(niches,self.vars["author"].get(),self.vars["kind"].get(),self.vars["trim"].get(),int(self.vars["count"].get()),self.endpoint.get(),self.model.get(),self.key.get())
+            if not args[6].strip():raise ValueError("Set an AI model in Book Studio first.")
+            if not messagebox.askyesno("AI API requests","Send these niches to your selected AI API? Requests may incur charges.",parent=win):return
+            destination=filedialog.asksaveasfilename(parent=win,defaultextension=".json",filetypes=[("JSON","*.json")])
+            if not destination:return
+            win.destroy()
+            def done(plan):
+                Path(destination).write_text(json.dumps(plan,indent=2),encoding="utf-8")
+                self.plan_path=destination;self.plan=load_plan(destination);self.clear(self.plan_tree)
+                for i,b in enumerate(self.plan):self.plan_tree.insert("","end",iid=str(i),values=[b[k] for k in ("title","niche","kind","trim","count")])
+                self.status.set("AI plan saved; review JSON before starting production.")
+                messagebox.showinfo("Plan ready",f"Review title, description, prompts, keywords, rights and disclosure in:\n{destination}")
+            self.background(lambda:build_ai_plan(*args,progress=lambda s:self.events.put(("progress",None,s))),done)
+        self.button(self.bar(win),"Generate reviewable plan",start)
     def plan_template(self):
         p=filedialog.asksaveasfilename(defaultextension=".json",filetypes=[("JSON","*.json")])
         if p:Path(p).write_text(json.dumps(example(),indent=2),encoding="utf-8")
@@ -313,7 +335,6 @@ class App(tk.Tk):
         if messagebox.askyesno("Record submission","Did you personally submit this exact book and receive KDP confirmation?"):
             self.store.submitted(i); self.refresh()
     def build_analytics(self):
-        from zerokdp.ledger import merge_months, filter_months, export_summary
         f=self.analytics
         row=self.bar(f); self.button(row,"Open KDP Reports",lambda:webbrowser.open("https://kdpreports.amazon.com/"))
         self.button(row,"Save import template",lambda:self.template(FIELDS)); self.button(row,"Import monthly CSV/XLSX",self.import_report)
