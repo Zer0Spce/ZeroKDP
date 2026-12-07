@@ -577,12 +577,15 @@ def smoke_test(marker):
             try:
                 page=browser.new_page();page.set_content("<title>ZeroKDP</title>",timeout=10000)
                 if page.title()!="ZeroKDP":raise RuntimeError("Packaged browser driver failed")
-                from zerokdp.chatgpt_browser import live_composer,enter_prompt,send_prompt,assistant_texts
+                from zerokdp.chatgpt_browser import live_composer,enter_prompt,send_prompt,assistant_texts,verification_page
                 page.set_content("""<main><div id="prompt-textarea" style="display:none"></div><textarea placeholder="Ask anything"></textarea><button aria-label="Send prompt" onclick="document.querySelector('textarea').dataset.sent='yes'">Send</button><div data-message-author-role="assistant">Ready</div></main>""")
                 if not live_composer(page):raise RuntimeError("Composer fallback detection failed")
                 enter_prompt(page,"ZeroKDP fixture prompt",timeout=5);send_prompt(page,timeout=5)
                 if page.locator("textarea").get_attribute("data-sent")!="yes":raise RuntimeError("Composer send failed")
                 if assistant_texts(page)!=["Ready"]:raise RuntimeError("Assistant capture failed")
+                if verification_page(page):raise RuntimeError("False verification detection")
+                page.set_content("<title>Just a moment...</title><p>Verify you are human</p>")
+                if not verification_page(page):raise RuntimeError("Verification detection failed")
             finally:browser.close()
         stage("Generating test book")
         with tempfile.TemporaryDirectory() as d:
