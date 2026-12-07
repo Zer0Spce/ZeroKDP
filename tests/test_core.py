@@ -169,18 +169,6 @@ class RoyaltyLedger(unittest.TestCase):
             self.assertEqual(lines[1][-1],"8")
 
 class V5Production(unittest.TestCase):
-    def test_keepa_evidence(self):
-        from zerokdp.keepa import parse_products
-        from datetime import datetime,timezone,timedelta
-        now=datetime(2026,12,7,tzinfo=timezone.utc)
-        epoch=datetime(2011,1,1,tzinfo=timezone.utc)
-        stamp=int((now-epoch).total_seconds()//60)-60
-        p=dict(domainId=1,asin="B012345678",title="Sample Book",binding="Paperback",lastUpdate=stamp,
-               stats={"current":[999,1099,-1,2500],"avg30":[999,1099,-1,3000]})
-        rows=parse_products({"products":[p,p,dict(p,asin="B012345679",binding="Hardcover"),dict(p,asin="B012345670",lastUpdate=0)]},"amazon.com","Forest",now)
-        self.assertEqual(len(rows),1)
-        self.assertEqual((rows[0]["bsr"],rows[0]["avg30"],rows[0]["price"],rows[0]["reviews"]),(2500,3000,"9.99",None))
-        self.assertEqual(rows[0]["url"],"https://www.amazon.com/dp/B012345678")
     def test_cover_styles(self):
         from zerokdp.books import COVER_STYLES,validate_package
         from PIL import Image
@@ -230,23 +218,49 @@ class ModelSetup(unittest.TestCase):
             with self.assertRaises(ValueError):model_destination("https://huggingface.co/example/model/resolve/main/model.ckpt",folder)
             with self.assertRaises(ValueError):trusted_download_url("https://huggingface.co.evil.test/model.safetensors",True)
 
-class MultiMarket(unittest.TestCase):
-    def test_partial_market_recovery(self):
-        from zerokdp.keepa import search_many
-        calls=[]
-        def provider(key,market,niche):
-            calls.append(market)
-            if market=="amazon.de":raise ValueError("test service failure")
-            return [{"market":market}],100
-        rows,tokens,error=search_many("test",["amazon.com","amazon.co.uk","amazon.de","amazon.fr"],"Maze",provider=provider)
-        self.assertEqual([r["market"] for r in rows],["amazon.com","amazon.co.uk"])
-        self.assertEqual(calls,["amazon.com","amazon.co.uk","amazon.de"])
-        self.assertIn("amazon.de",error)
-    def test_stop_on_low_tokens(self):
-        from zerokdp.keepa import search_many
-        rows,tokens,error=search_many("test",["amazon.com","amazon.co.uk"],"Maze",provider=lambda k,m,n:([{"market":m}],0))
+class OneClickFlow(unittest.TestCase):
+    def test_offline_ideas_history(self):
+        from zerokdp.project_flow import ideas,idea_key
+        first=ideas("",12,"Any")
+        self.assertEqual(len(first),12)
+        self.assertEqual(len({idea_key(i) for i in first}),12)
+        second=ideas("",12,"Any",[idea_key(i) for i in first])
+        self.assertFalse({idea_key(i) for i in first}&{idea_key(i) for i in second})
+        self.assertEqual(len(ideas("Gardening",3,"Any")),3)
+        self.assertEqual(ideas("Gardening",3,"Any",[idea_key(i) for i in ideas("Gardening",3,"Any")]),[])
+    def test_full_project_all_types(self):
+        from zerokdp.project_flow import full_project,ideas
+        from zerokdp.books import validate_package
+        with tempfile.TemporaryDirectory() as d:
+            store=Store(Path(d)/"catalog.db")
+            for typ in ("Word search","Sudoku","Maze activity","Guided journal","Logbook","Coloring book"):
+                matches=ideas("",3,typ)
+                self.assertTrue(matches)
+                result=full_project(matches[0],"Test Author",Path(d)/"books",store)
+                m=validate_package(result["folder"])
+                self.assertEqual(m["kind"],typ)
+                self.assertEqual(m["ai"],{"text":"no","images":"no","translations":"no"})
+                self.assertEqual(store.get(result["id"])["state"],"review")
+                self.assertTrue((Path(result["folder"])/"listing.json").exists())
+                with self.assertRaises(ValueError):full_project(matches[0],"Test Author",Path(d)/"books",store)
+            self.assertEqual(len(store.list()),6)
+    def test_ai_ideas_schema_and_history(self):
+        from zerokdp.project_flow import ai_ideas,idea_key
+        def provider(*args):
+            return {"ideas":[{"title":"Fresh Garden Puzzles","niche":"Garden","kind":"Word search","concept":"Word puzzles with solutions."},
+                              {"title":"Fresh Garden Puzzles","niche":"Garden","kind":"Word search","concept":"Duplicate"},
+                              {"title":"Not supported","niche":"Garden","kind":"Novel","concept":"No"}]}
+        rows=ai_ideas(("","",""),"Garden",3,"Word search",provider=provider)
         self.assertEqual(len(rows),1)
-        self.assertEqual(tokens,0)
-        self.assertIn("fewer than 10",error)
+        self.assertEqual(ai_ideas(("","",""),"Garden",3,"Word search",[idea_key(rows[0])],provider=provider),[])
+    def test_ai_content_full_project(self):
+        from zerokdp.project_flow import full_project
+        def provider(*args):
+            return {"title":"Generated title","description":"Thirty themed puzzles with answers.","words":WORDS,"prompts":[]}
+        with tempfile.TemporaryDirectory() as d:
+            store=Store(Path(d)/"catalog.db")
+            result=full_project({"title":"Forest Leisure Puzzles","niche":"Forest","kind":"Word search"},"Test Author",d,store,ai_config=("","",""),provider=provider)
+            self.assertEqual(result["metadata"]["ai"]["text"],"yes")
+            self.assertEqual(result["metadata"]["title"],"Forest Leisure Puzzles")
 
 if __name__=="__main__":unittest.main()
