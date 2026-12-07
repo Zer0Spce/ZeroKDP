@@ -101,22 +101,69 @@ def cover_dimensions(trim,pages):
     w,h=FORMATS[trim]; spine=pages*.002252*72
     return 2*w+spine+18,h+18
 
+COVER_STYLES={
+    "Ocean":("#16364a","#24566a","#d2ba80"),
+    "Forest":("#123e35","#235b48","#e3c879"),
+    "Midnight":("#161d32","#333c58","#b8d4f2"),
+    "Terracotta":("#542a25","#8d4636","#f6d2a1"),
+    "Plum":("#35233f","#60436b","#e6c9ee"),
+}
+
+def fit_text(c,value,x,y,width,height,start,font="ZeroBold",center=True,min_size=12):
+    for size in range(start,min_size-1,-1):
+        try:lines=wrap(value,font,size,width)
+        except ValueError:continue
+        if len(lines)*size*1.4<=height:
+            return text(c,value,x,y,width,size,font,len(lines),center)
+    raise ValueError("Text cannot fit the available cover area; shorten it.")
+
 def write_cover(path, spec, pages):
     w,h=FORMATS[spec["trim"]]; cw,ch=cover_dimensions(spec["trim"],pages)
     c=make_canvas(path,(cw,ch),spec["title"])
-    front=cw-9-w
-    c.setFillColor(HexColor("#16364a")); c.rect(0,0,cw,ch,stroke=0,fill=1)
-    c.setFillColor(HexColor("#24566a")); c.rect(front+18,27,w-36,h-36,stroke=0,fill=1)
+    front=cw-9-w; mid=front+w/2
+    bg,panel,accent=map(HexColor,COVER_STYLES[spec.get("cover_style","Ocean")])
+    c.setFillColor(bg); c.rect(0,0,cw,ch,stroke=0,fill=1)
+    c.setFillColor(panel); c.rect(front+18,27,w-36,h-36,stroke=0,fill=1)
     c.setFillColor(white)
-    title_size=30 if w<500 else 38
-    end=text(c,spec["title"],front+w/2,ch-100,w-90,title_size,"ZeroBold",5,True)
-    end=text(c,spec["kind"].upper(),front+w/2,end-24,w-90,16,"ZeroBold",2,True)
-    c.setStrokeColor(HexColor("#d2ba80")); c.setLineWidth(3)
-    c.line(front+60,end-22,front+w-60,end-22)
-    text(c,spec["author"],front+w/2,82,w-90,16,"ZeroSans",2,True)
+    # Separate typographic zones keep artwork and author clear of the title.
+    end=fit_text(c,spec["title"],mid,ch-104,w-100,h*.29,38 if w>500 else 32)
+    fit_text(c,spec["kind"].upper(),mid,end-15,w-100,45,16)
+    c.setStrokeColor(accent); c.setLineWidth(3)
+    c.line(front+60,h*.47,front+w-60,h*.47)
+    if spec.get("cover_image"):
+        with Image.open(spec["cover_image"]) as src:
+            from PIL import ImageOps
+            rgba=src.convert("RGBA"); base=Image.new("RGBA",rgba.size,(255,255,255,255))
+            im=Image.alpha_composite(base,rgba).convert("RGB")
+            maxw,maxh=w-106,h*.28
+            scale=min(maxw/im.width,maxh/im.height)
+            if 72/scale<300:raise ValueError("Cover art must have at least 300 DPI at placed size.")
+            iw,ih=im.width*scale,im.height*scale
+            c.drawImage(ImageReader(im),mid-iw/2,h*.19+(maxh-ih)/2,iw,ih)
+    else:
+        c.setStrokeColor(accent); c.setLineWidth(1.8)
+        # Original vector motif based on book type, not competitor artwork.
+        kind=spec["kind"]; cx=mid; cy=h*.32; step=min(w*.065,h*.045)
+        if kind in ("Word search","Sudoku"):
+            for i in range(5):
+                for j in range(5):
+                    x=cx+(j-2.5)*step;y=cy+(i-2.5)*step
+                    c.roundRect(x+2,y+2,step-4,step-4,2,stroke=1,fill=0)
+            c.setFont("ZeroBold",int(step*.5));c.setFillColor(white)
+            c.drawCentredString(cx,cy-step*.2,"A" if kind=="Word search" else "9")
+        elif kind=="Maze activity":
+            for i in range(4):
+                r=(i+1)*step*.55
+                c.arc(cx-r,cy-r,cx+r,cy+r,30+i*45,285)
+        else:
+            for i in range(4):
+                c.ellipse(cx-step*2+i*step*.3,cy-step,cx+step*2-i*step*.3,cy+step)
     c.setFillColor(white)
-    text(c,spec["description"],40,ch-82,w-76,14,"ZeroSans",18)
-    # Reserve bottom-right barcode region on back. KDP adds barcode.
+    fit_text(c,spec["author"],mid,80,w-100,42,16,"ZeroSans")
+    # Back panel; barcode is reserved in the bottom-right of the back cover.
+    c.setFillColor(accent);c.setFont("ZeroBold",14);c.drawString(40,ch-70,"ABOUT THIS BOOK")
+    c.setFillColor(white)
+    fit_text(c,spec["description"],40,ch-100,w-80,ch-250,14,"ZeroSans",False,10)
     c.setFillColor(white); c.rect(9+w-36-144,36,144,86.4,stroke=0,fill=1)
     c.showPage(); c.save()
 
@@ -126,6 +173,11 @@ def prepare(raw):
         spec[key]=clean_text(spec.get(key,""),label,limit)
     if spec.get("kind") not in KINDS or spec.get("trim") not in FORMATS:
         raise ValueError("Select a supported type and trim.")
+    spec["cover_style"]=spec.get("cover_style","Ocean")
+    if spec["cover_style"] not in COVER_STYLES:raise ValueError("Choose a supported cover style.")
+    if spec.get("cover_image"):
+        spec["cover_image"]=str(Path(spec["cover_image"]).resolve())
+        if Path(spec["cover_image"]).suffix.lower() not in (".png",".jpg",".jpeg") or not Path(spec["cover_image"]).is_file():raise ValueError("Choose an existing PNG or JPEG cover illustration.")
     count=int(spec["count"]); kind=spec["kind"]
     minimum,maximum=(22,148) if kind in ("Guided journal","Logbook") else (11,74)
     if not minimum<=count<=maximum: raise ValueError(f"{kind}: choose {minimum}–{maximum} content pages/puzzles.")
@@ -165,7 +217,13 @@ def prepare(raw):
                         "paperback activities" if kind not in ("Guided journal","Logbook") else "personal writing",
                         "puzzles with answers" if kind in ("Word search","Sudoku","Maze activity") else "printed pages",
                         "black and white interior", "leisure activity" if kind not in ("Guided journal","Logbook") else "written records"]
-    spec["keywords"]=list(dict.fromkeys(k[:50].strip() for k in keyword_candidates))
+    custom=spec.get("keywords")
+    if custom:
+        if not isinstance(custom,list) or not 1<=len(custom)<=7:raise ValueError("Enter 1–7 keywords.")
+        keywords=[clean_text(k,"Keyword",50) for k in custom]
+        if len({k.casefold() for k in keywords})!=len(keywords):raise ValueError("Keywords must be distinct.")
+        spec["keywords"]=keywords
+    else:spec["keywords"]=list(dict.fromkeys(k[:50].strip() for k in keyword_candidates))
     return spec
 
 def generate(raw, output, progress=lambda s:None):
@@ -246,7 +304,7 @@ def generate(raw, output, progress=lambda s:None):
         c.save()
         pages=len(PdfReader(staging/"interior.pdf").pages)
         write_cover(staging/"cover.pdf",spec,pages)
-        metadata={k:spec[k] for k in ("title","author","niche","kind","trim","count","seed","description","keywords","ai","low_content")}
+        metadata={k:spec[k] for k in ("title","author","niche","kind","trim","count","seed","description","keywords","ai","low_content","cover_style")}
         metadata.update(pages=pages,format="paperback",ink="black and white",paper="white",bleed="no bleed",language="English",
                         source_reference=spec.get("reference",""),files={p:digest(staging/p) for p in ("interior.pdf","cover.pdf")})
         fingerprint={k:spec[k] for k in ("kind","count","trim")}
