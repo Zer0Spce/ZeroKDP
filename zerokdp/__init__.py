@@ -1,2 +1,2 @@
 """ZeroKDP publishing studio."""
-__version__ = "5.0.0rc4"
+__version__ = "5.0.0rc5"
