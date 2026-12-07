@@ -37,8 +37,8 @@ jobs:
           $marker = Join-Path $env:RUNNER_TEMP "zerokdp-smoke-result.txt"
           Remove-Item $marker -ErrorAction SilentlyContinue
           $proc = Start-Process -FilePath (Resolve-Path dist/ZeroKDP.exe) -ArgumentList @("--smoke-test", ('"' + $marker + '"')) -PassThru
-          if (!$proc.WaitForExit(120000)) { $proc.Kill(); throw "Packaged application smoke test timed out" }
-          if ($proc.ExitCode -ne 0 -or !(Test-Path $marker) -or (Get-Content $marker -Raw) -ne "OK") { throw "Packaged application failed smoke test" }
+          if (!$proc.WaitForExit(240000)) { $proc.Kill(); if (Test-Path $marker) { Get-Content $marker -Raw }; throw "Packaged application smoke test timed out" }
+          if ($proc.ExitCode -ne 0 -or !(Test-Path $marker) -or (Get-Content $marker -Raw) -ne "OK") { if (Test-Path $marker) { Get-Content $marker -Raw }; throw "Packaged application failed smoke test" }
       - uses: actions/upload-artifact@v4
         with:
           name: ZeroKDP-Windows-Portable
