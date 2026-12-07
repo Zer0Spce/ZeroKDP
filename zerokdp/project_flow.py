@@ -159,3 +159,35 @@ def full_project(idea,author,output,store,progress=lambda s:None,ai_config=None,
     except Exception:
         shutil.rmtree(folder,ignore_errors=True);raise
     return {"folder":str(folder),"id":ident,"metadata":m}
+
+
+def ai_ideas(config,niche,count,kind,history=(),recycle=False,provider=None):
+    from .ai import request_json
+    if not 3<=count<=30:raise ValueError("Choose 3–30 ideas.")
+    if kind!="Any" and kind not in KINDS:raise ValueError("Unknown book type.")
+    niche=niche.strip()
+    if niche:clean_text(niche,"Niche",55)
+    prompt=("Create "+str(count)+" distinct original paperback book concepts. Return only JSON with schema "
+            '{"ideas":[{"title":"specific title","niche":"specific theme","kind":"Word search","concept":"accurate short description"}]}. '
+            "Use only these exact types: "+", ".join(KINDS)+". Type filter: "+kind+". Theme: "+(niche or "varied subjects")+". "
+            "Use printable ASCII. Title max 100 characters, niche max 55, concept max 160. "
+            "Do not cite research, bestseller status, estimated sales, brands or copied titles. "
+            "Sudoku contains standard number grids, mazes contain standard abstract maze grids and coloring books contain geometric patterns only; do not suggest unsupported themed illustrations or specialized puzzle mechanics. "
+            "Use topical original word banks, reflection prompts or logbook fields when relevant.")
+    payload=(provider or request_json)(*config,prompt)
+    if not isinstance(payload,dict) or not isinstance(payload.get("ideas"),list):raise ValueError("AI returned an invalid ideas response.")
+    rows=[];seen=set(history if not recycle else ())
+    for item in payload["ideas"]:
+        if not isinstance(item,dict):continue
+        typ=item.get("kind")
+        if typ not in KINDS or (kind!="Any" and typ!=kind):continue
+        try:
+            if not all(isinstance(item.get(k),str) for k in ("title","niche","concept")):continue
+            row=dict(title=clean_text(item["title"],"Title",100),niche=clean_text(item["niche"],"Niche",55),
+                     kind=typ,concept=clean_text(item["concept"],"Concept",160),audience="Adults",source="AI ideas")
+        except ValueError:continue
+        key=idea_key(row)
+        if key not in seen:
+            seen.add(key);rows.append(row)
+        if len(rows)==count:break
+    return rows
