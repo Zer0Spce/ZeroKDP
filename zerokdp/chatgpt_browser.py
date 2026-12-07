@@ -1,5 +1,5 @@
 """Dedicated Edge browser with manual login and request-tagged ChatGPT responses."""
-import json,os,secrets,subprocess,time,socket
+import json,os,secrets,subprocess,time
 from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import build_opener,ProxyHandler
@@ -51,7 +51,16 @@ def ensure_edge(progress=lambda s:None):
 
 def open_login():
     # Same dedicated profile and same browser session as Generate Ideas.
-    ensure_edge()
+    base=ensure_edge()
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as pw:
+        browser=pw.chromium.connect_over_cdp(base,timeout=30000)
+        if not browser.contexts:raise ValueError("Edge context unavailable.")
+        context=browser.contexts[0]
+        page=next((p for p in context.pages if urlsplit(p.url).hostname=="chatgpt.com"),None)
+        if page is None:
+            page=context.new_page();page.goto(URL,wait_until="domcontentloaded",timeout=60000)
+        page.bring_to_front()
 
 def tagged_json(text,request_id):
     decoder=json.JSONDecoder()
@@ -111,7 +120,7 @@ def enter_prompt(page,prompt,timeout=45):
                     const el=document.activeElement;
                     return el ? (el.value ?? el.innerText ?? el.textContent ?? '') : '';
                 }""")
-                if isinstance(actual,str) and actual.strip()==prompt.strip():return
+                if isinstance(actual,str) and " ".join(actual.split())==" ".join(prompt.split()):return
         except Error:pass
         page.wait_for_timeout(400)
     raise ValueError("ChatGPT's prompt box changed while entering text. The browser is left open; retry.")
@@ -160,7 +169,8 @@ def request_json(prompt,progress=lambda s:None,timeout=300):
         if not browser.contexts:raise ValueError("ZeroKDP's Edge context is unavailable.")
         context=browser.contexts[0]
         # Use a new chat, leaving existing tabs and manual sign-in untouched.
-        page=context.new_page()
+        page=next((p for p in context.pages if p.url.rstrip("/")==URL.rstrip("/")),None)
+        if page is None:page=context.new_page()
         try:page.goto(URL,wait_until="domcontentloaded",timeout=60000)
         except Error:pass
         page.bring_to_front()
