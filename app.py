@@ -1,15 +1,16 @@
 """ZeroKDP desktop app."""
-import csv, os, queue, secrets, threading, webbrowser
+import csv, json, os, queue, secrets, sys, tempfile, threading, webbrowser
 from pathlib import Path
 import tkinter as tk
-from tkinter import ttk, filedialog, messagebox
+from tkinter import ttk, filedialog, messagebox, simpledialog
 from zerokdp.books import KINDS, FORMATS, generate, validate_package
 from zerokdp.research import reference, rank_csv, royalty
-from zerokdp.analytics import FIELDS, read_report, totals
+from zerokdp.analytics import FIELDS, read_report, read_kdp_paperback, totals
+from zerokdp.automation import load_plan, execute_plan, example
 from zerokdp.store import Store
 from zerokdp.ai import suggest
 
-HOME=Path(os.getenv("LOCALAPPDATA",str(Path.home()/".local/share")))/"ZeroKDP"
+HOME=Path(os.environ.get("ZEROKDP_HOME") or (Path(os.getenv("LOCALAPPDATA",str(Path.home()/".local/share")))/"ZeroKDP"))
 WORDS="forest river mountain ocean valley waterfall canyon meadow woodland shore island sunset sunrise glacier desert prairie lake stream nature trail summit ridge moss fern cedar maple oak pine willow birch spruce stone pebble cloud thunder rain snow frost breeze mist"
 
 class App(tk.Tk):
@@ -27,9 +28,10 @@ class App(tk.Tk):
         self.tabs=ttk.Notebook(self); self.tabs.pack(fill="both",expand=True,padx=12)
         self.research=self.tab("Research / Winner")
         self.studio=self.tab("Book Studio")
+        self.automation=self.tab("Full Automation")
         self.publish=self.tab("Publishing Queue")
         self.analytics=self.tab("Royalty Analytics")
-        self.build_research(); self.build_studio(); self.build_publish(); self.build_analytics()
+        self.build_research(); self.build_studio(); self.build_automation(); self.build_publish(); self.build_analytics()
         ttk.Label(self,textvariable=self.status,padding=10).pack(fill="x")
         self.after(100,self.poll); self.protocol("WM_DELETE_WINDOW",self.close)
     def close(self):
@@ -177,16 +179,45 @@ class App(tk.Tk):
             if error:messagebox.showerror("Production stopped",f"{len(completed)} completed. {error}")
             else:messagebox.showinfo("Complete",f"{len(completed)} packages ready for review.")
         self.background(work,done)
+    def build_automation(self):
+        f=self.automation
+        self.note(f,"Generate multiple independently prepared books from a versioned JSON plan. No KDP account activity occurs; completed books enter the review queue.")
+        row=self.bar(f); self.button(row,"Save plan template",self.plan_template); self.button(row,"Load and preflight plan",self.plan_load); self.button(row,"Start full production",self.plan_run)
+        self.plan=[]; self.plan_path=None
+        self.plan_tree=self.table(f,("title","niche","kind","trim","count"))
+        self.note(f,"Output folder is set in Book Studio. Existing title conflicts are skipped; inspect existing packages before rerunning. Stop-on-error preserves previously completed packages.")
+    def plan_template(self):
+        p=filedialog.asksaveasfilename(defaultextension=".json",filetypes=[("JSON","*.json")])
+        if p:Path(p).write_text(json.dumps(example(),indent=2),encoding="utf-8")
+    def plan_load(self):
+        p=filedialog.askopenfilename(filetypes=[("JSON","*.json")])
+        if not p:return
+        plan=load_plan(p); self.plan=plan; self.plan_path=p; self.clear(self.plan_tree)
+        for i,b in enumerate(plan):self.plan_tree.insert("","end",iid=str(i),values=[b[k] for k in ("title","niche","kind","trim","count")])
+        self.status.set(f"Preflight passed for {len(plan)} books")
+    def plan_run(self):
+        if not self.plan:raise ValueError("Load a production plan first.")
+        plan=load_plan(self.plan_path); output=self.vars["output"].get().strip()
+        if not output:raise ValueError("Select output folder in Book Studio.")
+        if not messagebox.askyesno("Start production",f"Generate {len(plan)} prepared book packages for manual review?"):return
+        def done(result):
+            self.refresh(); self.tabs.select(self.publish)
+            summary=f"{len(result['completed'])} generated; {len(result['skipped'])} skipped."
+            if result["error"]:messagebox.showerror("Production stopped",summary+" "+result["error"])
+            else:messagebox.showinfo("Production complete",summary)
+            self.status.set(summary)
+        self.background(lambda:execute_plan(plan,output,self.store,lambda s:self.events.put(("progress",None,s))),done)
     def build_publish(self):
         f=self.publish; self.note(f,"Review all PDFs, rights, metadata and AI disclosures. Final upload, preview and publishing happen manually in KDP.")
         row=self.bar(f)
-        for label,fn in [("Refresh",self.refresh),("Open package",self.open_package),("Copy listing",self.copy_listing),("Approve reviewed",self.approve),("Open KDP",self.open_kdp),("Record submitted",self.record)]:self.button(row,label,fn)
-        self.qt=self.table(f,("title","state","created","folder")); self.refresh()
+        for label,fn in [("Refresh",self.refresh),("Open package",self.open_package),("Copy listing",self.copy_listing),("Copy fields",self.copy_fields),("Approve",self.approve),("Open KDP",self.open_kdp),("Record draft",self.record_draft),("Record submitted",self.record)]:self.button(row,label,fn)
+        self.qt=self.table(f,("title","state","created","folder")); self.quota=ttk.Label(f,text=""); self.quota.pack(anchor="w"); self.refresh()
         self.note(f,"Queue records are local only. Check current account-wide limits and ISBN/category requirements in KDP.")
         self.button(self.bar(f),"Official requirements",lambda:webbrowser.open("https://kdp.amazon.com/en_US/help/topic/G201857950"))
     def refresh(self):
         self.clear(self.qt)
         for r in self.store.list():self.qt.insert("","end",iid=str(r["id"]),values=[r[k] for k in ("title","state","created","folder")])
+        drafts,submits,reset=self.store.weekly_counts(); self.quota.configure(text=f"Local weekly records: {drafts}/2 drafts, {submits}/2 submissions | reset {reset:%Y-%m-%d %H:%M} UTC. Verify account-wide counts in KDP.")
     def folder(self):return Path(self.store.get(self.selected(self.qt))["folder"])
     def open_package(self):
         f=self.folder()
@@ -197,6 +228,21 @@ class App(tk.Tk):
         m=validate_package(self.folder())
         value="\n".join([f"Title: {m['title']}",f"Author: {m['author']}",f"Description: {m['description']}","Keywords:"]+m["keywords"]+[f"AI disclosure: {m['ai']}",f"Low content (verify): {m['low_content']}",f"Trim: {m['trim']}; pages: {m['pages']}; black ink / white paper; no bleed"])
         self.clipboard_clear(); self.clipboard_append(value); self.status.set("Listing copied")
+    def copy_fields(self):
+        m=validate_package(self.folder()); win=tk.Toplevel(self); win.title("KDP listing fields")
+        win.geometry("620x520")
+        fields=[("Title",m["title"]),("Author",m["author"]),("Description",m["description"])]
+        fields.extend((f"Keyword {i}",value) for i,value in enumerate(m["keywords"],1))
+        for label,value in fields:
+            row=self.bar(win); ttk.Label(row,text=label,width=13).pack(side="left")
+            var=tk.StringVar(value=value); ttk.Entry(row,textvariable=var,state="readonly").pack(side="left",fill="x",expand=True)
+            def copy(v=value):self.clipboard_clear(); self.clipboard_append(v); self.status.set("Field copied")
+            self.button(row,"Copy",copy)
+        self.note(win,"Paste each field into KDP. Verify exact metadata and categories.")
+    def record_draft(self):
+        i=self.selected(self.qt); self.store.ready(i)
+        if messagebox.askyesno("Record draft","Have you created this new title in your KDP Bookshelf?"):
+            self.store.record_draft(i); self.refresh()
     def approve(self):
         i=self.selected(self.qt)
         if messagebox.askyesno("Approve","Did you inspect both PDFs and verify originality, rights, AI disclosure and listing metadata?"):
@@ -211,6 +257,7 @@ class App(tk.Tk):
         f=self.analytics
         row=self.bar(f); self.button(row,"Open KDP Reports",lambda:webbrowser.open("https://kdpreports.amazon.com/"))
         self.button(row,"Save import template",lambda:self.template(FIELDS)); self.button(row,"Import snapshot",self.import_report)
+        self.button(row,"Import KDP paperback XLSX",self.import_kdp)
         self.group=tk.StringVar(value="currency")
         cb=ttk.Combobox(row,textvariable=self.group,values=("currency","title","marketplace","month"),state="readonly",width=14); cb.pack(side="left"); cb.bind("<<ComboboxSelected>>",lambda e:self.render_report())
         self.note(f,"Normalize downloaded reports to template fields. Import replaces previous snapshot. Currency totals remain separate.")
@@ -226,9 +273,24 @@ class App(tk.Tk):
         p=filedialog.askopenfilename(filetypes=[("Reports","*.csv *.xlsx")])
         if p:
             rows=read_report(p); self.store.save_setting("royalty_snapshot",rows); self.report=rows; self.render_report()
+    def import_kdp(self):
+        p=filedialog.askopenfilename(filetypes=[("KDP XLSX","*.xlsx")])
+        if not p:return
+        month=simpledialog.askstring("Report month","Enter the month this prior-month report covers (YYYY-MM):",parent=self)
+        if not month:return
+        rows=read_kdp_paperback(p,month); self.store.save_setting("royalty_snapshot",rows)
+        self.report=rows; self.render_report()
+        messagebox.showinfo("Imported","Royalties from paperback detail rows only. Expenses were not in the report and are set to zero; net excludes expenses.")
     def render_report(self):
         self.clear(self.at)
         for r in totals(self.report,self.group.get()):self.at.insert("","end",values=r)
 
 if __name__=="__main__":
-    App().mainloop()
+    if len(sys.argv)==3 and sys.argv[1]=="--smoke-test":
+        app=App(); app.withdraw(); app.update_idletasks(); app.destroy()
+        with tempfile.TemporaryDirectory() as d:
+            folder,_=generate(dict(title="Packaged Smoke Test",author="Test",niche="Maze",kind="Maze activity",trim="6 x 9",count=11,seed=9,ai={"text":"no","images":"no","translations":"no"}),d)
+            validate_package(folder)
+        Path(sys.argv[2]).write_text("OK",encoding="utf-8")
+    else:
+        App().mainloop()
