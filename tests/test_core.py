@@ -112,4 +112,37 @@ class AutomationAndReports(unittest.TestCase):
             self.assertEqual((drafts,submissions),(1,1));self.assertEqual(reset.weekday(),6)
             self.assertEqual(reset.hour,0)
 
+class LocalArtwork(unittest.TestCase):
+    def test_workflow_validation(self):
+        from zerokdp.comfy import render_workflow,base_url
+        t={"1":{"class_type":"Text","inputs":{"text":"{{PROMPT}}","seed":"{{SEED}}"}}}
+        self.assertEqual(render_workflow(t,"Original art",123)["1"]["inputs"],{"text":"Original art","seed":123})
+        with self.assertRaises(ValueError):base_url("https://example.com")
+        with self.assertRaises(ValueError):render_workflow({},"x",2)
+    def test_mock_comfy(self):
+        import io,threading
+        from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
+        from PIL import Image
+        from zerokdp.comfy import generate_images
+        buffer=io.BytesIO();Image.new("RGB",(160,220),"white").save(buffer,"PNG");raw=buffer.getvalue()
+        class Handler(BaseHTTPRequestHandler):
+            def send(self,value):
+                data=value if isinstance(value,bytes) else json.dumps(value).encode()
+                self.send_response(200);self.send_header("Content-Length",str(len(data)));self.end_headers();self.wfile.write(data)
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]));self.send({"prompt_id":"test"})
+            def do_GET(self):
+                if self.path.startswith("/history/"):self.send({"test":{"outputs":{"2":{"images":[{"filename":"art.png","subfolder":"","type":"output"}]}}}})
+                else:self.send(raw)
+            def log_message(self,*args):pass
+        server=ThreadingHTTPServer(("127.0.0.1",0),Handler)
+        thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                t={"1":{"class_type":"Text","inputs":{"text":"{{PROMPT}}","seed":"{{SEED}}"}},"2":{"class_type":"SaveImage","inputs":{}}}
+                files=generate_images(f"http://127.0.0.1:{server.server_port}",t,["Original art"],"2",Path(d)/"art")
+                self.assertEqual(len(files),1);self.assertTrue(Path(files[0]).exists())
+        finally:
+            server.shutdown();server.server_close();thread.join(5)
+
 if __name__=="__main__":unittest.main()
