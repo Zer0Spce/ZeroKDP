@@ -1,5 +1,5 @@
 """ZeroKDP desktop app."""
-import csv, json, os, queue, secrets, sys, tempfile, threading, webbrowser
+import csv, json, os, queue, secrets, sys, tempfile, threading, webbrowser, uuid
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, simpledialog
@@ -9,6 +9,7 @@ from zerokdp.analytics import FIELDS, read_report, read_kdp_paperback, totals
 from zerokdp.automation import load_plan, execute_plan, example
 from zerokdp.store import Store
 from zerokdp.ai import suggest
+from zerokdp.comfy import load_workflow,generate_images
 
 HOME=Path(os.environ.get("ZEROKDP_HOME") or (Path(os.getenv("LOCALAPPDATA",str(Path.home()/".local/share")))/"ZeroKDP"))
 WORDS="forest river mountain ocean valley waterfall canyon meadow woodland shore island sunset sunrise glacier desert prairie lake stream nature trail summit ridge moss fern cedar maple oak pine willow birch spruce stone pebble cloud thunder rain snow frost breeze mist"
@@ -114,7 +115,7 @@ class App(tk.Tk):
             widget.grid(row=r,column=col+1,sticky="ew",padx=4,pady=3)
         form.columnconfigure(1,weight=1); form.columnconfigure(3,weight=1)
         row=self.bar(f)
-        self.button(row,"Choose output",self.choose_output); self.button(row,"Select coloring images",self.choose_images)
+        self.button(row,"Choose output",self.choose_output); self.button(row,"Select coloring images",self.choose_images); self.button(row,"Generate local artwork",self.local_artwork)
         self.image_label=ttk.Label(row,text="No images"); self.image_label.pack(side="left")
         self.note(f,"Word bank: 20+ distinct A-Z words. Journal prompts / logbook fields: one per line.")
         self.content=tk.Text(f,height=5,wrap="word"); self.content.pack(fill="both",expand=True)
@@ -144,6 +145,26 @@ class App(tk.Tk):
     def choose_images(self):
         p=filedialog.askopenfilenames(filetypes=[("Images","*.png *.jpg *.jpeg")])
         if p:self.images=list(p); self.image_label.configure(text=f"{len(p)} images")
+    def local_artwork(self):
+        if self.busy:raise ValueError("Another task is running.")
+        if self.vars["kind"].get()!="Coloring book":raise ValueError("Select Coloring book.")
+        prompts=[p.strip() for p in self.content.get("1.0","end").splitlines() if p.strip()]
+        count=int(self.vars["count"].get())
+        if not 11<=count<=74 or len(prompts)!=count:raise ValueError("Enter one distinct coloring illustration prompt per page (11–74).")
+        path=filedialog.askopenfilename(title="Choose trusted ComfyUI API workflow",filetypes=[("JSON","*.json")])
+        if not path:return
+        workflow=load_workflow(path)
+        url=simpledialog.askstring("ComfyUI","Local server base URL:",initialvalue="http://127.0.0.1:8188",parent=self)
+        if not url:return
+        node=simpledialog.askstring("ComfyUI","SaveImage output node ID in the API workflow:",parent=self)
+        if not node:return
+        destination=HOME/"artwork"/uuid.uuid4().hex
+        if not messagebox.askyesno("Local generation",f"Run your trusted local workflow for {count} illustrations? Outputs must be native resolution sufficient for 300 DPI and manually reviewed."):return
+        def done(files):
+            self.images=files; self.image_label.configure(text=f"{len(files)} local images")
+            self.ai["images"].set("yes"); self.status.set("Artwork generated. Inspect all images before making the book.")
+            messagebox.showinfo("Artwork generated",f"Inspect the images in:\n{destination}")
+        self.background(lambda:generate_images(url,workflow,prompts,node,destination,lambda s:self.events.put(("progress",None,s))),done)
     def set_content(self,s):
         self.content.delete("1.0","end"); self.content.insert("1.0",s)
     def ai_suggest(self):
