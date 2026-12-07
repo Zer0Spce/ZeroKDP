@@ -168,4 +168,43 @@ class RoyaltyLedger(unittest.TestCase):
             self.assertEqual(lines[1][1],"'=1+1")
             self.assertEqual(lines[1][-1],"8")
 
+class V5Production(unittest.TestCase):
+    def test_keepa_evidence(self):
+        from zerokdp.keepa import parse_products
+        from datetime import datetime,timezone,timedelta
+        now=datetime(2026,12,7,tzinfo=timezone.utc)
+        epoch=datetime(2011,1,1,tzinfo=timezone.utc)
+        stamp=int((now-epoch).total_seconds()//60)-60
+        p=dict(domainId=1,asin="B012345678",title="Sample Book",binding="Paperback",lastUpdate=stamp,
+               stats={"current":[999,1099,-1,2500],"avg30":[999,1099,-1,3000]})
+        rows=parse_products({"products":[p,p,dict(p,asin="B012345679",binding="Hardcover"),dict(p,asin="B012345670",lastUpdate=0)]},"amazon.com","Forest",now)
+        self.assertEqual(len(rows),1)
+        self.assertEqual((rows[0]["bsr"],rows[0]["avg30"],rows[0]["price"],rows[0]["reviews"]),(2500,3000,"9.99",None))
+        self.assertEqual(rows[0]["url"],"https://www.amazon.com/dp/B012345678")
+    def test_cover_styles(self):
+        from zerokdp.books import COVER_STYLES,validate_package
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as d:
+            image=Path(d)/"cover.png";Image.new("RGB",(1800,1800),"green").save(image)
+            for style in COVER_STYLES:
+                raw=spec("Maze activity");raw.update(cover_style=style,cover_image=str(image),keywords=["maze puzzles","forest activities"])
+                folder,m=generate(raw,d)
+                self.assertEqual(m["cover_style"],style)
+                self.assertEqual(validate_package(folder)["keywords"],raw["keywords"])
+            raw=spec("Maze activity");raw["cover_style"]="invalid"
+            with self.assertRaises(ValueError):generate(raw,d)
+    def test_ai_plan(self):
+        from zerokdp.automation import build_ai_plan,load_plan,execute_plan
+        def provider(endpoint,model,key,niche,kind):
+            return {"title":niche+" Puzzles","description":"Original puzzles for leisure.","words":WORDS,"prompts":["Date","Notes"]}
+        plan=build_ai_plan(["Forest","Ocean"],"Author","Maze activity","6 x 9",11,"","","",provider=provider)
+        self.assertEqual(len(plan["books"]),2)
+        self.assertTrue(all(b["ai"]["text"]=="yes" for b in plan["books"]))
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"plan.json";p.write_text(json.dumps(plan))
+            jobs=load_plan(p);store=Store(Path(d)/"catalog.db")
+            result=execute_plan(jobs,d,store)
+            self.assertIsNone(result["error"]);self.assertEqual(len(result["completed"]),2)
+        with self.assertRaises(ValueError):build_ai_plan(["Forest","forest"],"Author","Maze activity","6 x 9",11,"","","",provider=provider)
+
 if __name__=="__main__":unittest.main()
