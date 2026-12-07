@@ -9,9 +9,11 @@ def occurrences(grid, word):
     found = set()
     for r in range(n):
         for c in range(n):
+            if grid[r][c]!=word[0]:continue
             for dr,dc in DIRECTIONS:
+                if not (0<=r+(len(word)-1)*dr<n and 0<=c+(len(word)-1)*dc<n):continue
                 cells = tuple((r+i*dr,c+i*dc) for i in range(len(word)))
-                if all(0<=a<n and 0<=b<n for a,b in cells) and ''.join(grid[a][b] for a,b in cells)==word:
+                if all(grid[a][b]==letter for (a,b),letter in zip(cells,word)):
                     found.add(min(cells, cells[::-1]))
     return found
 
@@ -39,6 +41,24 @@ def word_search(words, rng, size=15):
             if all(occurrences(filled,w)=={min(path,path[::-1])} for w,path in paths.items()):
                 return filled,paths
     raise ValueError("Could not place words uniquely; try a different word bank.")
+
+def sample_word_bank(bank,rng,count=10):
+    """Select words without containment/reverse containment or reverse duplicates."""
+    candidates=list(dict.fromkeys(w.strip().upper() for w in bank))
+    for _ in range(60):
+        rng.shuffle(candidates);selected=[]
+        for w in candidates:
+            if any(w in v or w in v[::-1] or v in w or v in w[::-1] for v in selected):continue
+            selected.append(w)
+            if len(selected)==count:return selected
+    raise ValueError("Word bank needs more distinct words without overlapping spellings.")
+
+def word_search_from_bank(bank,rng,count=10):
+    for _ in range(12):
+        words=sample_word_bank(bank,rng,count)
+        try:return word_search(words,rng)
+        except ValueError:continue
+    raise ValueError("Could not create a uniquely solvable word search from this word bank.")
 
 def sudoku_solutions(grid, limit=2):
     board = [row[:] for row in grid]
