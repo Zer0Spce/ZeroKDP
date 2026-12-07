@@ -345,7 +345,7 @@ class App(tk.Tk):
                       ("AI disclosure","; ".join(f"{k}: {v}" for k,v in m["ai"].items()))])
         for label,value in items:
             row=self.bar(win);ttk.Label(row,text=label,width=15).pack(side="left")
-            ttk.Entry(row,textvariable=tk.StringVar(value=value),state="readonly").pack(side="left",fill="x",expand=True)
+            entry=ttk.Entry(row);entry.insert(0,value);entry.configure(state="readonly");entry.pack(side="left",fill="x",expand=True)
             def copy(v=value):
                 self.store.ready(ident);self.clipboard_clear();self.clipboard_append(v);self.status.set("Field copied")
             self.button(row,"Copy",copy)
@@ -359,7 +359,7 @@ class App(tk.Tk):
         fields.extend((f"Keyword {i}",value) for i,value in enumerate(m["keywords"],1))
         for label,value in fields:
             row=self.bar(win); ttk.Label(row,text=label,width=13).pack(side="left")
-            var=tk.StringVar(value=value); ttk.Entry(row,textvariable=var,state="readonly").pack(side="left",fill="x",expand=True)
+            entry=ttk.Entry(row);entry.insert(0,value);entry.configure(state="readonly");entry.pack(side="left",fill="x",expand=True)
             def copy(v=value):self.clipboard_clear(); self.clipboard_append(v); self.status.set("Field copied")
             self.button(row,"Copy",copy)
         self.note(win,"Paste each field into KDP. Verify exact metadata and categories.")
@@ -388,7 +388,7 @@ class App(tk.Tk):
         cb=ttk.Combobox(row,textvariable=self.group,values=("currency","title","marketplace","month"),state="readonly",width=14); cb.pack(side="left"); cb.bind("<<ComboboxSelected>>",lambda e:self.safe(self.render_report))
         for label,var in [("From YYYY-MM",self.start_month),("To YYYY-MM",self.end_month)]:
             ttk.Label(row,text=label).pack(side="left",padx=4); ttk.Entry(row,textvariable=var,width=10).pack(side="left")
-        self.button(row,"Apply",self.render_report); self.button(row,"Export CSV",self.export_royalties)
+        self.button(row,"Apply",self.render_report); self.button(row,"Export CSV",self.export_royalties);self.button(row,"Monthly trend",self.royalty_trend)
         self.at=self.table(f,("currency","group","units","royalties","expenses","net"))
         self.report=self.store.setting("royalty_ledger",self.store.setting("royalty_snapshot",[])); self.render_report()
         row=ttk.LabelFrame(f,text="Royalty estimate — enter current marketplace printing cost and rate"); row.pack(fill="x")
@@ -396,7 +396,7 @@ class App(tk.Tk):
         for label,var in [("List price",self.price),("Print cost",self.cost),("Rate",self.rate)]:
             ttk.Label(row,text=label).pack(side="left",padx=3); ttk.Entry(row,textvariable=var,width=10).pack(side="left")
         self.est=ttk.Label(row,text=""); self.button(row,"Calculate",lambda:self.est.configure(text=f"Royalty: {royalty(self.price.get(),self.cost.get(),self.rate.get())}")); self.est.pack(side="left")
-        self.button(self.bar(f),"Official print costs",lambda:webbrowser.open("https://kdp.amazon.com/en_US/help/topic/G201834340"))
+        row=self.bar(f);self.button(row,"Official print costs",lambda:webbrowser.open("https://kdp.amazon.com/en_US/help/topic/G201834340"));self.button(row,"Profit planner",self.profit_planner)
     def save_royalties(self,rows):
         from zerokdp.ledger import merge_months
         months=sorted({r["date"][:7] for r in rows})
@@ -414,6 +414,52 @@ class App(tk.Tk):
         if not month:return
         rows=read_kdp_paperback(p,month)
         if self.save_royalties(rows):messagebox.showinfo("Imported","Paperback detail rows only. Expenses are zero because this report does not include expenses; net excludes unreported expenses.")
+    def profit_planner(self):
+        from decimal import Decimal,ROUND_CEILING
+        win=tk.Toplevel(self);win.title("Monthly profitability scenario");win.geometry("540x370")
+        self.note(win,"Use one currency. Estimated royalties exclude tax and assume the selected list price, current printing cost and applicable royalty rate.")
+        vals={}
+        for label,default in [("List price",self.price.get()),("Print cost",self.cost.get()),("Royalty rate",self.rate.get()),("Units per month","100"),("Monthly fixed expenses","0"),("Advertising per sale","0")]:
+            row=self.bar(win);ttk.Label(row,text=label,width=24).pack(side="left");v=vals[label]=tk.StringVar(value=default);ttk.Entry(row,textvariable=v).pack(side="left",fill="x",expand=True)
+        result=ttk.Label(win,text="",wraplength=490,padding=10);result.pack(fill="x")
+        def calculate():
+            r=royalty(vals["List price"].get(),vals["Print cost"].get(),vals["Royalty rate"].get())
+            units=int(vals["Units per month"].get());fixed=Decimal(vals["Monthly fixed expenses"].get());ads=Decimal(vals["Advertising per sale"].get())
+            if units<0 or not fixed.is_finite() or not ads.is_finite() or fixed<0 or ads<0:raise ValueError("Enter nonnegative units and finite expenses.")
+            contribution=r-ads;net=contribution*units-fixed
+            be=str(int((fixed/contribution).to_integral_value(rounding=ROUND_CEILING))) if contribution>0 else ("0" if fixed==0 and contribution==0 else "not attainable at this margin")
+            result.configure(text=f"Royalty per sale: {r:.2f}\nContribution per sale: {contribution:.2f}\nMonthly net before tax: {net:.2f}\nBreak-even units: {be}")
+        self.button(self.bar(win),"Calculate scenario",calculate)
+    def royalty_trend(self):
+        rows=self.filtered_royalties()
+        if not rows:raise ValueError("Import royalty data first.")
+        from decimal import Decimal
+        win=tk.Toplevel(self);win.title("Monthly royalties and recorded net");win.geometry("850x490")
+        currencies=sorted({r["currency"] for r in rows})
+        selected=tk.StringVar(value=currencies[0])
+        row=self.bar(win);ttk.Label(row,text="Currency").pack(side="left")
+        combo=ttk.Combobox(row,textvariable=selected,values=currencies,state="readonly",width=10);combo.pack(side="left")
+        self.note(win,"Royalties (blue) and net after recorded expenses (green). Actual profit may differ if expenses were not imported. No currency conversion.")
+        area=tk.Canvas(win,height=310,bg="white",highlightthickness=0);area.pack(fill="both",expand=True,padx=8,pady=8)
+        def redraw(event=None):
+            area.delete("all")
+            data=[r for r in totals(rows,"month") if r[0]==selected.get()][-18:]
+            width=max(400,area.winfo_width());height=max(200,area.winfo_height())
+            left=75;right=width-24;top=15;bottom=height-44
+            numbers=[float(Decimal(r[k])) for r in data for k in (3,5)]
+            lo=min([0]+numbers);hi=max([0]+numbers)
+            if hi==lo:hi=lo+1
+            def y(v):return top+(hi-v)/(hi-lo)*(bottom-top)
+            zero=y(0);area.create_line(left,zero,right,zero,fill="#555555")
+            area.create_text(left-8,top,text=f"{hi:,.0f}",anchor="e",fill="#444444")
+            area.create_text(left-8,bottom,text=f"{lo:,.0f}",anchor="e",fill="#444444")
+            step=(right-left)/max(1,len(data));bar=max(3,min(22,step*.29))
+            for i,r in enumerate(data):
+                x=left+(i+.5)*step
+                for k,color,dx in [(3,"#3574ad",-bar),(5,"#258665",0)]:
+                    val=float(Decimal(r[k]));area.create_rectangle(x+dx,min(zero,y(val)),x+dx+bar,max(zero,y(val)),fill=color,outline="")
+                area.create_text(x,bottom+13,text=r[1],font=("Segoe UI",8),angle=45,anchor="e")
+        combo.bind("<<ComboboxSelected>>",redraw);area.bind("<Configure>",redraw);win.after_idle(redraw)
     def filtered_royalties(self):
         from zerokdp.ledger import filter_months
         return filter_months(self.report,self.start_month.get().strip(),self.end_month.get().strip())
