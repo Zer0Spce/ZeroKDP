@@ -11,7 +11,7 @@ from zerokdp.store import Store
 from zerokdp.ai import suggest
 from zerokdp.comfy import load_workflow,generate_images
 from zerokdp.project_flow import BANKS, ideas, idea_key, full_project, DETAIL
-from zerokdp.chatgpt_browser import open_login, idea_provider, content_provider
+from zerokdp.chatgpt_browser import open_login, open_normal_chatgpt, tagged_json, content_prompt, validate_content, content_provider
 from zerokdp.model_setup import diagnose,install_model,model_destination
 
 HOME=Path(os.environ.get("ZEROKDP_HOME") or (Path(os.getenv("LOCALAPPDATA",str(Path.home()/".local/share")))/"ZeroKDP"))
@@ -104,10 +104,10 @@ class App(tk.Tk):
             if key=="output":self.button(row,"Browse",self.choose_output)
         row=self.bar(f);self.button(row,"Save settings",self.save_flow_settings)
         ttk.Separator(f).pack(fill="x",pady=14)
-        self.note(f,"ChatGPT is the default idea and text provider. Use the dedicated Edge browser to sign in manually. Leave that window open; generation reconnects to it. Offline mode is optional.")
-        self.flow_mode=tk.StringVar(value="ChatGPT browser")
+        self.note(f,"Normal browser mode opens regular Edge and prepares a prompt. Paste and send it yourself, then copy the answer back. Automated browser mode is optional; verification must be completed manually.")
+        self.flow_mode=tk.StringVar(value="ChatGPT (normal browser)")
         row=self.bar(f);ttk.Label(row,text="Generation mode",width=20).pack(side="left")
-        ttk.Combobox(row,textvariable=self.flow_mode,values=("ChatGPT browser","Offline","AI API"),state="readonly",width=23).pack(side="left")
+        ttk.Combobox(row,textvariable=self.flow_mode,values=("ChatGPT (normal browser)","ChatGPT browser","Offline","AI API"),state="readonly",width=23).pack(side="left")
         self.button(row,"Open ChatGPT / Sign in",self.open_chatgpt)
         self.note(f,"The API fields below are only used in optional AI API mode. API keys stay in memory.")
         for label,var,show in [("API base",self.endpoint,""),("Model",self.model,""),("API key",self.key,"*")]:
@@ -119,7 +119,34 @@ class App(tk.Tk):
         row=self.bar(f);self.button(row,"Open advanced Book Studio",self.show_advanced)
         self.button(row,"Local AI setup",self.local_setup)
     def open_chatgpt(self):
-        self.background(open_login,lambda _:self.status.set("ChatGPT window opened. Complete any sign-in manually; leave the window open."))
+        opener=open_login if self.flow_mode.get()=="ChatGPT browser" else open_normal_chatgpt
+        self.background(opener,lambda _:self.status.set("ChatGPT opened in your selected browser. Complete any verification manually."))
+    def assisted_json(self,prompt):
+        """Explicit copy/paste exchange in the user's ordinary browser."""
+        request_id="ZK-"+secrets.token_hex(12)
+        prompt+=('\nReturn exactly one fenced JSON object with first key "zerokdp_request_id" equal to "'+request_id+'". Preserve all requested fields. No prose.')
+        win=tk.Toplevel(self);win.title("ChatGPT — normal browser");win.geometry("700x500")
+        self.note(win,"1. Open normal Edge and paste the copied prompt into ChatGPT. Send it yourself. 2. Copy the completed JSON answer. 3. Return here and click Paste response, then Import.")
+        self.clipboard_clear();self.clipboard_append(prompt);self.update()
+        self.note(win,"Prompt copied. This mode does not automate the browser, sign-in or verification.")
+        row=self.bar(win);self.button(row,"Open normal Edge",open_normal_chatgpt)
+        def copy():
+            self.clipboard_clear();self.clipboard_append(prompt);self.update()
+        self.button(row,"Copy prompt",copy)
+        answer=tk.Text(win,wrap="word",height=16);answer.pack(fill="both",expand=True,padx=8,pady=8)
+        result=[]
+        def paste():
+            answer.delete("1.0","end");answer.insert("1.0",self.clipboard_get())
+        def accept():
+            value=tagged_json(answer.get("1.0","end"),request_id)
+            if value is None:raise ValueError("Copy the complete JSON answer for this request, not an older response or the prompt.")
+            result.append(value);win.destroy()
+        row=self.bar(win);self.button(row,"Paste response",paste);self.button(row,"Import & continue",accept);self.button(row,"Cancel",win.destroy)
+        win.transient(self);win.grab_set()
+        self.safe(open_normal_chatgpt)
+        self.wait_window(win)
+        if not result:raise ValueError("ChatGPT exchange cancelled.")
+        return result[0]
     def show_advanced(self):
         self.tabs.add(self.studio,text="Advanced Book Studio");self.tabs.select(self.studio)
     def save_flow_settings(self):
@@ -132,6 +159,7 @@ class App(tk.Tk):
         self.status.set("Settings saved")
     def flow_config(self):
         if self.flow_mode.get()=="Offline":return None
+        if self.flow_mode.get()=="ChatGPT (normal browser)":return ("chatgpt-assisted","","")
         if self.flow_mode.get()=="ChatGPT browser":return ("chatgpt-browser","","")
         if not self.model.get().strip():raise ValueError("Configure an AI model in Settings or choose ChatGPT browser mode.")
         return (self.endpoint.get(),self.model.get(),self.key.get())
@@ -174,7 +202,9 @@ class App(tk.Tk):
             from zerokdp.project_flow import ai_ideas
             from zerokdp.chatgpt_browser import request_json
             provider=(lambda _e,_m,_k,p:request_json(p,lambda s:self.events.put(("progress",None,s)))) if config[0]=="chatgpt-browser" else None
-            self.background(lambda:ai_ideas(config,theme,count,kind,history,recycle,provider=provider),done)
+            if config[0]=="chatgpt-assisted":
+                done(ai_ideas(config,theme,count,kind,history,recycle,provider=lambda _e,_m,_k,p:self.assisted_json(p)))
+            else:self.background(lambda:ai_ideas(config,theme,count,kind,history,recycle,provider=provider),done)
         else:done(ideas(theme,count,kind,history,recycle))
     def selected_idea(self):
         return dict(self.idea_rows[self.selected(self.it)])
@@ -220,6 +250,9 @@ class App(tk.Tk):
             self.status.set("Full project generated, validated and ready for review.")
         self.project_info.set("Creating your complete project...")
         provider=content_provider if config and config[0]=="chatgpt-browser" else None
+        if config and config[0]=="chatgpt-assisted" and typ!="Coloring book":
+            data=validate_content(self.assisted_json(content_prompt(theme,typ)))
+            provider=lambda *_:data
         self.background(lambda:full_project(idea,author,output,self.store,lambda s:self.events.put(("progress",None,s)),config,provider),done)
     def open_last_project(self):
         f=Path(self.last_project)
@@ -534,7 +567,7 @@ def smoke_test(marker):
         app=App();app.withdraw();app.update_idletasks()
         expected=("Idea Generator","Full Project","Projects","Royalties","Settings")
         if tuple(app.tabs.tab(t,"text") for t in app.tabs.tabs() if app.tabs.tab(t,"state")!="hidden")!=expected:raise RuntimeError("Missing desktop tabs")
-        if app.flow_mode.get()!="ChatGPT browser":raise RuntimeError("Unexpected default generation mode")
+        if app.flow_mode.get()!="ChatGPT (normal browser)":raise RuntimeError("Unexpected default generation mode")
         app.destroy()
         stage("Starting packaged Playwright driver")
         from playwright.sync_api import sync_playwright
