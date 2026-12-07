@@ -10,7 +10,7 @@ from reportlab.lib.utils import ImageReader
 import reportlab
 from PIL import Image
 from pypdf import PdfReader
-from .puzzles import word_search, sudoku, maze
+from .puzzles import word_search_from_bank, sudoku, maze
 
 FORMATS={"6 x 9":(432,648),"8.5 x 11":(612,792)}
 KINDS=("Word search","Sudoku","Maze activity","Guided journal","Logbook","Coloring book")
@@ -253,7 +253,7 @@ def generate(raw, output, progress=lambda s:None):
             if kind in ("Word search","Sudoku","Maze activity"):
                 for attempt in range(30):
                     if kind=="Word search":
-                        grid,ans=word_search(rng.sample(spec["words"],10),rng)
+                        grid,ans=word_search_from_bank(spec["words"],rng)
                         signature=tuple(tuple(row) for row in grid)
                     elif kind=="Sudoku":
                         grid,ans=sudoku(rng); signature=tuple(tuple(row) for row in grid)
