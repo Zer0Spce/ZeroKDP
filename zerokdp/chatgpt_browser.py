@@ -98,22 +98,27 @@ def verification_page(page):
         !!document.querySelector('iframe[src*="challenges.cloudflare.com"],#challenge-running,#challenge-stage');
     }""")
 
-def wait_composer(page,progress=lambda s:None,timeout=120):
+def wait_composer(page,progress=lambda s:None,timeout=300,clock=time.monotonic):
+    """Wait for the user to complete verification; never solve or bypass it."""
     from playwright.sync_api import Error
-    deadline=time.monotonic()+timeout
-    announced=False
-    while time.monotonic()<deadline:
+    deadline=clock()+timeout
+    last=None
+    while clock()<deadline:
         if page.is_closed():raise ValueError("ChatGPT tab was closed.")
+        state="Waiting for ChatGPT's prompt box"
         try:
             if urlsplit(page.url).hostname=="chatgpt.com":
-                if verification_page(page):raise ValueError("Cloudflare verification detected. Complete it manually. If it repeats, select ChatGPT (normal browser) in Settings and use the assisted workflow, or configure the official API.")
-                if live_composer(page):return
+                if verification_page(page):
+                    state="Complete human verification in the open Edge window. ZeroKDP will continue automatically."
+                elif live_composer(page):
+                    progress("ChatGPT is ready. Continuing automatically.")
+                    return
+            else:
+                state="Complete ChatGPT sign-in in the open Edge window. ZeroKDP will continue automatically."
         except Error:pass
-        if not announced:
-            progress("Waiting for ChatGPT's live prompt box. If a sign-in or verification screen appears, complete it manually in Edge.")
-            announced=True
+        if state!=last:progress(state);last=state
         page.wait_for_timeout(500)
-    raise ValueError("ChatGPT prompt box was not detected. The dedicated Edge window is left open for inspection. Check the page and retry; this does not mean your login expired.")
+    raise ValueError("ChatGPT did not become ready. Finish sign-in or human verification manually in the open Edge window and retry Generate Ideas or Full Project.")
 
 def enter_prompt(page,prompt,timeout=45):
     from playwright.sync_api import Error
@@ -185,20 +190,25 @@ def request_json(prompt,progress=lambda s:None,timeout=300):
         context=browser.contexts[0]
         # Use a new chat, leaving existing tabs and manual sign-in untouched.
         page=next((p for p in context.pages if p.url.rstrip("/")==URL.rstrip("/")),None)
-        if page is None:page=context.new_page()
-        try:page.goto(URL,wait_until="domcontentloaded",timeout=60000)
-        except Error:pass
+        if page is None:
+            page=context.new_page()
+            try:page.goto(URL,wait_until="domcontentloaded",timeout=60000)
+            except Error:pass
         page.bring_to_front()
         wait_composer(page,progress)
         enter_prompt(page,prompt)
         send_prompt(page)
         progress("ChatGPT is generating the response")
-        deadline=time.monotonic()+timeout;stable_since=None;previous=None
+        deadline=time.monotonic()+timeout;stable_since=None;previous=None;challenge_announced=False
         while time.monotonic()<deadline:
             if page.is_closed():raise ValueError("ChatGPT tab was closed.")
             try:
                 if urlsplit(page.url).hostname=="chatgpt.com":
-                    if verification_page(page):raise ValueError("Cloudflare verification interrupted generation. Complete it manually or use the normal-browser assisted mode.")
+                    if verification_page(page):
+                        if not challenge_announced:progress("Complete human verification in Edge. Waiting for your existing response.");challenge_announced=True
+                        stable_since=None;previous=None
+                        page.wait_for_timeout(800);continue
+                    if challenge_announced:progress("Verification cleared; checking the existing response.");challenge_announced=False
                     raw=next((t for t in reversed(assistant_texts(page)) if tagged_json(t,request_id) is not None),"")
                     value=tagged_json(raw,request_id)
                     generating=page.evaluate("""selectors => {
@@ -222,8 +232,9 @@ def content_prompt(niche,kind):
             "Use printable ASCII only. No copied listings, trademarked phrases or sales claims. "
             "Theme: "+niche+"; type: "+kind+".")
 
-def content_provider(_endpoint,_model,_key,niche,kind):
-    return validate_content(request_json(content_prompt(niche,kind)))
+def content_provider(_endpoint,_model,_key,niche,kind,progress=None):
+    if progress is None:return validate_content(request_json(content_prompt(niche,kind)))
+    return validate_content(request_json(content_prompt(niche,kind),progress))
 
 def validate_content(data):
     if not isinstance(data,dict) or not all(isinstance(data.get(k),str) for k in ("title","description")) or not all(isinstance(data.get(k),list) and all(isinstance(x,str) for x in data[k]) for k in ("words","prompts")):
